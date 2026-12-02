@@ -35,6 +35,10 @@
     </label>
     <button type="submit">Check this dock</button>
   </form>
+  <div id="result" hidden>
+    <h2 id="decision"></h2>
+    <p id="details"></p>
+  </div>
 
   <script>
     document.getElementById("locate").addEventListener("click", () => {
@@ -55,6 +59,37 @@
       for (const d of docks) select.add(new Option(d.name, d.station_id));
     }
     loadDocks();
+
+    document.getElementById("trip").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const result = document.getElementById("result");
+      const decision = document.getElementById("decision");
+      const details = document.getElementById("details");
+      try {
+        const res = await fetch("/api/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            lat: document.getElementById("lat").value,
+            lon: document.getElementById("lon").value,
+            station_id: document.getElementById("dock").value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.statusText);
+        decision.textContent = data.message;
+        decision.style.color = data.pick_new_dock ? "#b42318" : "#067647";
+        details.textContent =
+          `${data.dock} (${data.km_from_you} km from you) has ${data.docks_now} free docks now. ` +
+          `Model v1 predicts ${data.predicted_docks} in ${data.minutes_ahead} minutes ` +
+          `(based on the status recorded at ${new Date(data.as_of).toLocaleString()}).`;
+      } catch (err) {
+        decision.textContent = "Could not check that dock";
+        decision.style.color = "";
+        details.textContent = err.message;
+      }
+      result.hidden = false;
+    });
   </script>
 
   <script>

@@ -36,3 +36,13 @@ def sample():
         return jsonify(error=str(exc)), 503
     # Send rows as lists in column order (JSON object keys get sorted alphabetically).
     return jsonify(table="stations", columns=columns, rows=[[r[c] for c in columns] for r in rows])
+
+
+@app.get("/api/docks")
+def docks():
+    """Every dock (station) a rider can pick as their destination."""
+    try:
+        rows = db.fetch_all("SELECT station_id, name FROM stations ORDER BY name")
+    except Exception as exc:
+        return jsonify(error=str(exc)), 503
+    return jsonify(rows)

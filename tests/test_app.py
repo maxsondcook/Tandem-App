@@ -48,3 +48,11 @@ def test_sample_reports_database_errors(client, monkeypatch):
 def test_health_fails_without_database(client, monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     assert client.get("/api/health").status_code == 503
+
+
+def test_docks_lists_stations(client, monkeypatch):
+    rows = [{"station_id": "a", "name": "A St"}, {"station_id": "b", "name": "B St"}]
+    monkeypatch.setattr(db, "fetch_all", lambda sql, params=(): rows)
+    res = client.get("/api/docks")
+    assert res.status_code == 200
+    assert res.get_json() == rows

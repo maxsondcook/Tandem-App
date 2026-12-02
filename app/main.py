@@ -2,15 +2,25 @@
 
 Serves the page, a small sample from the stations table, and /api/check, which
 applies model v1 (app/model.py) to the rider's destination dock.
+
+Live routes (/api/live, /api/plan, /api/reroute) use the in-memory Citi Bike feed
+(app/live.py), which a background thread keeps current. Set LIVE_FEED=0 to turn it off.
 """
 
+import os
+import threading
+import time
+from collections import defaultdict, deque
 from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
 
-from app import db
+from app import budget, db
+from app.live import feed
 from app.model import MINUTES_AHEAD, decide, minutes_after_4pm, predict_docks
+from app.planner import check_reroute, plan_trip
+from app.routing import geocode, get_router, google_key, meters_between
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -107,3 +117,172 @@ def check():
         km_from_you=round(km_between(lat, lon, s["lat"], s["lon"]), 2),
         **decide(predicted),
     )
+
+
+# ---- live data ---------------------------------------------------------------
+
+if os.environ.get("LIVE_FEED", "1") == "1":
+    feed.start()
+
+# Routes below may call Google (paid per request), so cap each client.
+RATE_LIMIT = int(os.environ.get("RATE_LIMIT_PER_MIN", "30"))
+_hits: dict[str, deque] = defaultdict(deque)
+_hits_lock = threading.Lock()
+
+
+def _rate_limited() -> bool:
+    ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?").split(",")[0].strip()
+    now = time.time()
+    with _hits_lock:
+        q = _hits[ip]
+        while q and q[0] < now - 60:
+            q.popleft()
+        if len(q) >= RATE_LIMIT:
+            return True
+        q.append(now)
+        return False
+
+
+def _point(obj) -> tuple[float, float]:
+    """{lat, lon} -> (lat, lon), validated. Raises ValueError."""
+    if not isinstance(obj, dict):
+        raise ValueError("expected {lat, lon}")
+    lat, lon = float(obj["lat"]), float(obj["lon"])
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError("lat/lon out of range")
+    return lat, lon
+
+
+class PlaceNotFound(Exception):
+    pass
+
+
+def _place(obj) -> tuple[tuple[float, float], str | None]:
+    """{address} or {lat, lon} -> ((lat, lon), label). Raises ValueError / PlaceNotFound."""
+    if isinstance(obj, dict) and "address" in obj:
+        address = str(obj["address"]).strip()
+        if not address or len(address) > 200:
+            raise ValueError("address must be 1-200 characters")
+        found = geocode(address, google_key())
+        if not found:
+            raise PlaceNotFound(f"Couldn't find \"{address}\" in New York City.")
+        return (found["lat"], found["lon"]), found["label"]
+    return _point(obj), None
+
+
+def _feed_ready():
+    if not feed.status:
+        return jsonify(error="Live Citi Bike data isn't loaded yet; try again in a few seconds.",
+                       live=feed.summary()), 503
+    return None
+
+
+@app.get("/api/config")
+def config():
+    """Browser map key. GOOGLE_MAPS_BROWSER_KEY (restricted to your website) is preferred; the
+    server key is only handed out when the page is opened on localhost, for local testing."""
+    key = os.environ.get("GOOGLE_MAPS_BROWSER_KEY")
+    if not key and request.host.split(":")[0] in ("localhost", "127.0.0.1"):
+        key = google_key()
+    if key and not budget.spend("map_loads"):
+        key = None                                 # over today's budget: page uses OpenStreetMap
+    return jsonify(maps_browser_key=key or None)
+
+
+@app.get("/api/live")
+def live():
+    """How fresh the in-memory Citi Bike data is."""
+    return jsonify({**feed.summary(), "google_maps": bool(google_key()), "google_budget": budget.summary()})
+
+
+@app.get("/api/live/docks")
+def live_docks():
+    """Every dock in the live feed, for the destination picker."""
+    if (busy := _feed_ready()):
+        return busy
+    docks = sorted((s for s in feed.stations.values() if s.station_id in feed.status), key=lambda s: s.name)
+    return jsonify([{"station_id": s.station_id, "name": s.name, "lat": s.lat, "lon": s.lon} for s in docks])
+
+
+@app.get("/api/live/nearby")
+def live_nearby():
+    """The closest docks to a point, with live bikes / open docks."""
+    try:
+        here = _point(request.args)
+        k = max(1, min(int(request.args.get("k", 5)), 25))
+    except (KeyError, TypeError, ValueError) as exc:
+        return jsonify(error=f"Send lat and lon ({exc})."), 400
+    if (busy := _feed_ready()):
+        return busy
+    near = sorted(feed.stations.values(), key=lambda s: meters_between(here, (s.lat, s.lon)))
+    out = []
+    for s in near:
+        st = feed.status.get(s.station_id)
+        if st is None:
+            continue
+        out.append({"station_id": s.station_id, "name": s.name, "lat": s.lat, "lon": s.lon,
+                    "meters": round(meters_between(here, (s.lat, s.lon))), "bikes": st.bikes,
+                    "ebikes": st.ebikes, "docks": st.docks, "capacity": s.capacity,
+                    "docks_change_15": feed.docks_change(s.station_id)})
+        if len(out) == k:
+            break
+    return jsonify(out)
+
+
+@app.post("/api/geocode")
+def geocode_address():
+    """Address text -> lat/lon (Google Geocoding with a key, else OpenStreetMap)."""
+    if _rate_limited():
+        return jsonify(error="Too many requests; wait a minute."), 429
+    address = str((request.get_json(silent=True) or {}).get("address", "")).strip()
+    if not address or len(address) > 200:
+        return jsonify(error="Send an address (up to 200 characters)."), 400
+    try:
+        found = geocode(address, google_key())
+    except Exception as exc:
+        return jsonify(error=f"Address lookup failed: {exc}"), 502
+    return (jsonify(found), 200) if found else (jsonify(error="Couldn't find that address."), 404)
+
+
+@app.post("/api/plan")
+def plan():
+    """origin / destination as {address} or {lat, lon} -> start dock, end dock and route."""
+    if _rate_limited():
+        return jsonify(error="Too many requests; wait a minute."), 429
+    if (busy := _feed_ready()):
+        return busy
+    body = request.get_json(silent=True) or {}
+    try:
+        origin, origin_label = _place(body.get("origin"))
+        destination, dest_label = _place(body.get("destination"))
+    except PlaceNotFound as exc:
+        return jsonify(error=str(exc)), 404
+    except (KeyError, TypeError, ValueError) as exc:
+        return jsonify(error=f"Send a start and a destination ({exc})."), 400
+    except Exception as exc:
+        return jsonify(error=f"Address lookup failed: {exc}"), 502
+    result = plan_trip(feed, get_router(), origin, destination)
+    if "error" in result:
+        return jsonify(result), 404
+    result["origin"] = {"lat": origin[0], "lon": origin[1], "label": origin_label}
+    result["destination"] = {"lat": destination[0], "lon": destination[1], "label": dest_label}
+    return jsonify(result)
+
+
+@app.post("/api/reroute")
+def reroute():
+    """Mid-ride: {position:{lat,lon}, station_id, destination:{lat,lon}} -> keep going or switch dock.
+
+    {"pretend_full": true} acts as if the dock just filled up (test page's reroute button)."""
+    if _rate_limited():
+        return jsonify(error="Too many requests; wait a minute."), 429
+    body = request.get_json(silent=True) or {}
+    try:
+        position, destination = _point(body.get("position")), _point(body.get("destination"))
+        station_id = str(body["station_id"])
+    except (KeyError, TypeError, ValueError) as exc:
+        return jsonify(error=f"Send position, destination and station_id ({exc})."), 400
+    if (busy := _feed_ready()):
+        return busy
+    return jsonify(check_reroute(feed, get_router(), position, station_id, destination,
+                                 pretend_full=body.get("pretend_full") is True))

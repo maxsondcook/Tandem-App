@@ -1,7 +1,11 @@
-"""Tandem: Flask backend that serves one page and a small sample from the stations table."""
+"""Tandem: Flask backend for the one-page app.
 
-from pathlib import Path
+Serves the page, a small sample from the stations table, and /api/check, which
+applies model v1 (app/model.py) to the rider's destination dock.
+"""
+
 from math import asin, cos, radians, sin, sqrt
+from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
 

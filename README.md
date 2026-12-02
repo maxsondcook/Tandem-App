@@ -1,18 +1,22 @@
 # Tandem — app
 
 A Python/Flask backend and a single HTML/JavaScript page, deployed on Railway with the team's
-Railway Postgres. The page shows a 3-row sample (`short_name`, `name`, `capacity`) from the
-`stations` table. Nothing else.
+Railway Postgres. The page shows a 3-row sample from the `stations` table, and asks the rider for
+their location and destination dock. Submitting runs model v1 on that dock and answers
+**"Pick a new dock"** if it predicts fewer than 3 free docks in 30 minutes, otherwise **"Head there"**.
 
-The model lives in its own repo: [tandem-model](https://github.com/maxsondcook/tandem-model).
+The app holds only the fitted model and the decision rule. Fitting and evaluation live in
+[tandem-model](https://github.com/maxsondcook/tandem-model).
 
 ```
 app/main.py             Flask routes; serves static/index.html
+app/model.py            model v1 prediction + decision rule (applies app/model_v1.json)
+app/model_v1.json       fitted coefficients, copied from tandem-model
 app/db.py               Postgres access (reads DATABASE_URL)
 static/index.html       the page (HTML + inline JS, no build step)
 db/schema.sql           schema
 scripts/load_sample.py  creates the schema + loads data/citibike_rush_hour_sample.csv if empty
-tests/test_app.py       pytest tests for the routes (no database needed)
+tests/                  pytest tests for the routes and the model (no database needed)
 ```
 
 ## API
@@ -21,6 +25,8 @@ tests/test_app.py       pytest tests for the routes (no database needed)
 |---|---|---|
 | GET | `/` | The page |
 | GET | `/api/sample` | 3 rows from `stations` |
+| GET | `/api/docks` | Every dock, for the destination dropdown |
+| POST | `/api/check` | `{lat, lon, station_id}` → predicted docks in 30 min + pick a new dock / head there |
 | GET | `/api/health` | Database check (Railway healthcheck) |
 
 ## Run locally

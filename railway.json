@@ -4,10 +4,7 @@
     "builder": "NIXPACKS"
   },
   "deploy": {
-    "preDeployCommand": [
-      "python scripts/load_sample.py"
-    ],
-    "startCommand": "gunicorn app.main:app --bind 0.0.0.0:$PORT",
+    "startCommand": "python scripts/load_sample.py && gunicorn app.main:app --bind 0.0.0.0:$PORT",
     "healthcheckPath": "/api/health",
     "restartPolicyType": "ON_FAILURE"
   }

@@ -52,7 +52,8 @@ pip install pytest && python -m pytest
 2. In the Railway project that has the Postgres service: **+ New → GitHub Repo** → pick the repo.
 3. On the new service → **Variables** → add `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`.
 4. **Settings → Networking → Generate Domain**. That URL is the submission link.
-5. `railway.json` sets the start command (`gunicorn app.main:app`) and the `/api/health` healthcheck.
+5. `railway.json` sets the start command and the `/api/health` healthcheck. On start it runs
+   `scripts/load_sample.py`, which creates the tables and loads the sample only if the database is empty.
 
 If `stations` is empty in Railway, load the sample once from your laptop:
 

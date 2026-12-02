@@ -9,6 +9,8 @@
     table { border-collapse: collapse; width: 100%; }
     th, td { border: 1px solid #ccc; padding: 0.4rem 0.6rem; text-align: left; }
     #status { color: #666; }
+    form { display: grid; gap: 0.6rem; margin-top: 2rem; }
+    label { display: grid; gap: 0.2rem; }
   </style>
 </head>
 <body>
@@ -18,6 +20,42 @@
     <thead></thead>
     <tbody></tbody>
   </table>
+
+  <form id="trip">
+    <h2>Will there be a free dock when I get there?</h2>
+    <label>Your location (latitude, longitude)
+      <span>
+        <input id="lat" type="number" step="any" required value="40.7295" aria-label="Latitude">
+        <input id="lon" type="number" step="any" required value="-73.9965" aria-label="Longitude">
+        <button type="button" id="locate">Use my location</button>
+      </span>
+    </label>
+    <label>Destination dock
+      <select id="dock" required></select>
+    </label>
+    <button type="submit">Check this dock</button>
+  </form>
+
+  <script>
+    document.getElementById("locate").addEventListener("click", () => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          document.getElementById("lat").value = pos.coords.latitude.toFixed(5);
+          document.getElementById("lon").value = pos.coords.longitude.toFixed(5);
+        },
+        (err) => alert(`Could not get your location: ${err.message}`),
+      );
+    });
+
+    async function loadDocks() {
+      const select = document.getElementById("dock");
+      const res = await fetch("/api/docks");
+      const docks = await res.json();
+      if (!res.ok) return;
+      for (const d of docks) select.add(new Option(d.name, d.station_id));
+    }
+    loadDocks();
+  </script>
 
   <script>
     async function loadSample() {

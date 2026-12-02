@@ -6,12 +6,9 @@
   <title>Tandem</title>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
-    table { border-collapse: collapse; width: 100%; }
-    th, td { border: 1px solid #ccc; padding: 0.4rem 0.6rem; text-align: left; }
-    #status { color: #666; }
     [hidden] { display: none !important; }
     .muted { color: #666; }
-    #live-planner { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #ddd; }
+    #live-planner { margin-top: 1rem; }
     form { display: grid; gap: 0.8rem; margin-top: 1rem; }
     label { display: grid; gap: 0.3rem; font-weight: 600; }
     .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
@@ -49,11 +46,6 @@
 </head>
 <body>
   <h1>Tandem</h1>
-  <p id="status">Loading a sample from the database…</p>
-  <table id="sample" hidden>
-    <thead></thead>
-    <tbody></tbody>
-  </table>
 
   <section id="live-planner">
     <h2>Where to?</h2>
@@ -109,40 +101,6 @@
     </div>
     <p id="plan-error" hidden></p>
   </section>
-
-  <script>
-    async function loadSample() {
-      const status = document.getElementById("status");
-      try {
-        const res = await fetch("/api/sample");
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || res.statusText);
-
-        const table = document.getElementById("sample");
-        const headRow = document.createElement("tr");
-        for (const col of data.columns) {
-          const th = document.createElement("th");
-          th.textContent = col;
-          headRow.append(th);
-        }
-        table.tHead.append(headRow);
-        for (const row of data.rows) {
-          const tr = document.createElement("tr");
-          for (const value of row) {
-            const td = document.createElement("td");
-            td.textContent = value;
-            tr.append(td);
-          }
-          table.tBodies[0].append(tr);
-        }
-        status.textContent = `Sample from the ${data.table} table:`;
-        table.hidden = false;
-      } catch (err) {
-        status.textContent = `Could not load the sample: ${err.message}`;
-      }
-    }
-    loadSample();
-  </script>
 
   <script>
     const $ = (id) => document.getElementById(id);

@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app.model import MODEL, minutes_after_4pm, predict_docks
+from app.model import MODEL, decide, minutes_after_4pm, predict_docks
 
 
 def test_prediction_is_the_regression_formula():
@@ -25,3 +25,13 @@ def test_minutes_after_4pm_uses_new_york_time():
 def test_minutes_after_4pm_is_kept_inside_rush_hours():
     assert minutes_after_4pm(datetime(2026, 10, 14, 14, 0, tzinfo=timezone.utc)) == 0    # 10 AM
     assert minutes_after_4pm(datetime(2026, 10, 15, 2, 0, tzinfo=timezone.utc)) == 180   # 10 PM
+
+
+def test_decide_says_pick_a_new_dock_below_three():
+    assert decide(2.9)["pick_new_dock"] is True
+    assert "Pick a new dock" in decide(0)["message"]
+
+
+def test_decide_says_head_there_at_three_or_more():
+    assert decide(3.0)["pick_new_dock"] is False
+    assert decide(12)["pick_new_dock"] is False

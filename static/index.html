@@ -4,48 +4,53 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tandem</title>
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #ccc; padding: 0.4rem 0.6rem; text-align: left; }
+    #status { color: #666; }
+  </style>
 </head>
 <body>
-  <header>
-    <h1>Tandem</h1>
-    <p class="sub">Predicts free Citi Bike docks for when you arrive, not just right now. <span id="health">Checking database…</span></p>
-    <p class="sub" id="model-info"></p>
-  </header>
+  <h1>Tandem</h1>
+  <p id="status">Loading a sample from the database…</p>
+  <table id="sample" hidden>
+    <thead></thead>
+    <tbody></tbody>
+  </table>
 
-  <main>
-    <section class="card">
-      <h2>1. Plan a trip</h2>
-      <form id="trip-form">
-        <label>Rider name <input name="rider_name" required value="Test Rider"></label>
-        <label>Destination <select name="destination_station_id" id="destination" required></select></label>
-        <label>Leaving at <select name="at" id="time"></select></label>
-        <label>Min. docks on arrival <input name="min_docks" type="number" min="1" max="50" value="3"></label>
-        <button type="submit">Find a dock</button>
-      </form>
-      <div id="result" class="result" hidden></div>
-    </section>
+  <script>
+    async function loadSample() {
+      const status = document.getElementById("status");
+      try {
+        const res = await fetch("/api/sample");
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || res.statusText);
 
-    <section class="card">
-      <h2>2. Stations at that time</h2>
-      <table>
-        <thead><tr><th>Station</th><th class="num">Bikes</th><th class="num">Open docks now</th><th class="num">Predicted in 30 min</th><th class="num">Capacity</th></tr></thead>
-        <tbody id="stations"></tbody>
-      </table>
-    </section>
-
-    <section class="card">
-      <h2>3. Bikes available over time</h2>
-      <canvas id="chart" height="120"></canvas>
-    </section>
-
-    <section class="card">
-      <h2>4. Recent trips (read back from the database)</h2>
-      <ul id="trips"></ul>
-    </section>
-  </main>
-
-  <script src="/static/app.js"></script>
+        const table = document.getElementById("sample");
+        const headRow = document.createElement("tr");
+        for (const col of data.columns) {
+          const th = document.createElement("th");
+          th.textContent = col;
+          headRow.append(th);
+        }
+        table.tHead.append(headRow);
+        for (const row of data.rows) {
+          const tr = document.createElement("tr");
+          for (const value of row) {
+            const td = document.createElement("td");
+            td.textContent = value;
+            tr.append(td);
+          }
+          table.tBodies[0].append(tr);
+        }
+        status.textContent = `Sample from the ${data.table} table:`;
+        table.hidden = false;
+      } catch (err) {
+        status.textContent = `Could not load the sample: ${err.message}`;
+      }
+    }
+    loadSample();
+  </script>
 </body>
 </html>

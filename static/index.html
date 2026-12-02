@@ -9,8 +9,42 @@
     table { border-collapse: collapse; width: 100%; }
     th, td { border: 1px solid #ccc; padding: 0.4rem 0.6rem; text-align: left; }
     #status { color: #666; }
-    form { display: grid; gap: 0.6rem; margin-top: 2rem; }
-    label { display: grid; gap: 0.2rem; }
+    [hidden] { display: none !important; }
+    .muted { color: #666; }
+    #live-planner { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #ddd; }
+    form { display: grid; gap: 0.8rem; margin-top: 1rem; }
+    label { display: grid; gap: 0.3rem; font-weight: 600; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    .row input { flex: 1; }
+    input[type=text], select { padding: 0.55rem 0.7rem; font-size: 1rem; border: 1px solid #bbb; border-radius: 8px; }
+    input.located { background: #eef6ff; color: #1d4ed8; }
+    button { padding: 0.55rem 0.9rem; font-size: 1rem; border-radius: 8px; border: 1px solid #bbb; background: #fff; cursor: pointer; }
+    button.primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; font-weight: 600; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    #eta { font-size: 1.6rem; font-weight: 700; margin: 1.2rem 0 0.2rem; }
+    #eta-sub { margin: 0 0 1rem; }
+    #steps { padding-left: 1.3rem; display: grid; gap: 0.5rem; }
+    #steps .detail { color: #666; font-size: 0.9rem; }
+    #steps .turns { margin: 0.3rem 0 0; padding-left: 1.1rem; font-size: 0.9rem; color: #333; display: grid; gap: 0.15rem; }
+    #steps .turns .dist { color: #888; }
+    #steps details summary { cursor: pointer; color: #1d4ed8; font-size: 0.9rem; }
+    #map { height: 380px; border-radius: 10px; margin: 0.6rem 0; }
+    #alert { padding: 0.7rem 0.9rem; border-radius: 8px; background: #fef3f2; color: #b42318; font-weight: 600; }
+    #beta { font-size: 0.8rem; }
+
+    /* navigation banner */
+    #nav { position: sticky; top: 0; z-index: 10; margin-top: 1rem; border-radius: 12px; overflow: hidden;
+           box-shadow: 0 4px 14px rgba(0,0,0,.15); }
+    #nav-main { display: flex; gap: 0.9rem; align-items: center; padding: 0.9rem 1rem; background: #0f5132; color: #fff; }
+    #nav.reroute #nav-main { background: #b42318; }
+    #nav-arrow { font-size: 2.4rem; line-height: 1; width: 2.6rem; text-align: center; }
+    #nav-dist { font-size: 1.5rem; font-weight: 700; }
+    #nav-text { font-size: 1.05rem; }
+    #nav-then { padding: 0.45rem 1rem; background: #e8f3ee; color: #0f5132; font-size: 0.9rem; }
+    #nav-foot { display: flex; justify-content: space-between; padding: 0.5rem 1rem; background: #fff; font-size: 0.95rem; }
+    #nav-foot strong { font-size: 1.05rem; }
+    #nav-log { font-size: 0.85rem; padding-left: 1.2rem; }
+    #nav-log li.reroute { color: #b42318; font-weight: 600; }
   </style>
 </head>
 <body>
@@ -21,76 +55,60 @@
     <tbody></tbody>
   </table>
 
-  <form id="trip">
-    <h2>Will there be a free dock when I get there?</h2>
-    <label>Your location (latitude, longitude)
-      <span>
-        <input id="lat" type="number" step="any" required value="40.7295" aria-label="Latitude">
-        <input id="lon" type="number" step="any" required value="-73.9965" aria-label="Longitude">
-        <button type="button" id="locate">Use my location</button>
-      </span>
-    </label>
-    <label>Destination dock
-      <select id="dock" required></select>
-    </label>
-    <button type="submit">Check this dock</button>
-  </form>
-  <div id="result" hidden>
-    <h2 id="decision"></h2>
-    <p id="details"></p>
-  </div>
+  <section id="live-planner">
+    <h2>Where to?</h2>
+    <form id="plan">
+      <label for="o-addr">Starting from
+        <span class="row">
+          <input id="o-addr" type="text" placeholder="Your address" maxlength="200" autocomplete="street-address">
+          <button type="button" id="o-locate">Use my location</button>
+        </span>
+      </label>
+      <label for="d-addr">Destination
+        <input id="d-addr" type="text" placeholder="Where are you going?" maxlength="200" required>
+      </label>
+      <button type="submit" id="go" class="primary">Get route</button>
+    </form>
+    <p id="live-status" class="muted"></p>
 
-  <script>
-    document.getElementById("locate").addEventListener("click", () => {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          document.getElementById("lat").value = pos.coords.latitude.toFixed(5);
-          document.getElementById("lon").value = pos.coords.longitude.toFixed(5);
-        },
-        (err) => alert(`Could not get your location: ${err.message}`),
-      );
-    });
+    <div id="plan-result" hidden>
+      <p id="alert" hidden></p>
+      <div id="overview">
+        <p id="eta"></p>
+        <p id="eta-sub" class="muted"></p>
+        <ol id="steps"></ol>
+      </div>
 
-    async function loadDocks() {
-      const select = document.getElementById("dock");
-      const res = await fetch("/api/docks");
-      const docks = await res.json();
-      if (!res.ok) return;
-      for (const d of docks) select.add(new Option(d.name, d.station_id));
-    }
-    loadDocks();
+      <div id="nav" hidden>
+        <div id="nav-main">
+          <div id="nav-arrow">↑</div>
+          <div><div id="nav-dist"></div><div id="nav-text"></div></div>
+        </div>
+        <div id="nav-then" hidden></div>
+        <div id="nav-foot"><span id="nav-leg"></span><span><strong id="nav-eta"></strong> <span id="nav-left" class="muted"></span></span></div>
+      </div>
 
-    document.getElementById("trip").addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const result = document.getElementById("result");
-      const decision = document.getElementById("decision");
-      const details = document.getElementById("details");
-      try {
-        const res = await fetch("/api/check", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            lat: document.getElementById("lat").value,
-            lon: document.getElementById("lon").value,
-            station_id: document.getElementById("dock").value,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || res.statusText);
-        decision.textContent = data.message;
-        decision.style.color = data.pick_new_dock ? "#b42318" : "#067647";
-        details.textContent =
-          `${data.dock} (${data.km_from_you} km from you) has ${data.docks_now} free docks now. ` +
-          `Model v1 predicts ${data.predicted_docks} in ${data.minutes_ahead} minutes ` +
-          `(based on the status recorded at ${new Date(data.as_of).toLocaleString()}).`;
-      } catch (err) {
-        decision.textContent = "Could not check that dock";
-        decision.style.color = "";
-        details.textContent = err.message;
-      }
-      result.hidden = false;
-    });
-  </script>
+      <div id="map"></div>
+      <p id="beta" class="muted" hidden>Walking and bike directions are in beta. Watch for missing
+        sidewalks or bike lanes.</p>
+
+      <div class="row" id="nav-controls">
+        <button type="button" id="start-nav" class="primary">Start navigation (simulated)</button>
+        <label class="row" style="font-weight: 400">Speed
+          <select id="speed">
+            <option value="10">10×</option>
+            <option value="30" selected>30×</option>
+            <option value="60">60×</option>
+          </select>
+        </label>
+        <button type="button" id="fill-dock" hidden>Pretend my dock filled up</button>
+        <button type="button" id="stop-nav" hidden>End</button>
+      </div>
+      <ol id="nav-log" class="muted"></ol>
+      <p><a id="gmaps" target="_blank" rel="noopener">Open the bike ride in Google Maps</a></p>
+    </div>
+    <p id="plan-error" hidden></p>
+  </section>
 
   <script>
     async function loadSample() {
@@ -124,6 +142,378 @@
       }
     }
     loadSample();
+  </script>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    async function post(url, body) {
+      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+                                     body: JSON.stringify(body) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || res.statusText);
+      return data;
+    }
+    const clock = (minutesFromNow) =>
+      new Date(Date.now() + minutesFromNow * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const mins = (m) => `${Math.max(1, Math.round(m))} min`;
+    const distance = (m) => m >= 160 ? `${(m / 1609.34).toFixed(1)} mi` : `${Math.max(10, Math.round(m * 3.281 / 10) * 10)} ft`;
+
+    // ---- geometry ([lat, lon] arrays) ----
+    const rad = (d) => d * Math.PI / 180;
+    function meters(a, b) {
+      const h = Math.sin(rad(b[0] - a[0]) / 2) ** 2 +
+                Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(rad(b[1] - a[1]) / 2) ** 2;
+      return 2 * 6371000 * Math.asin(Math.sqrt(h));
+    }
+    function bearing(a, b) {
+      const y = Math.sin(rad(b[1] - a[1])) * Math.cos(rad(b[0]));
+      const x = Math.cos(rad(a[0])) * Math.sin(rad(b[0])) - Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
+      return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+    }
+
+    async function refreshLive() {
+      try {
+        const d = await (await fetch("/api/live")).json();
+        $("live-status").textContent = d.with_status
+          ? `Live Citi Bike data · updated ${d.age_seconds}s ago` : "Loading live Citi Bike data…";
+      } catch { $("live-status").textContent = "Live Citi Bike data unavailable right now."; }
+    }
+    refreshLive(); setInterval(refreshLive, 10000);
+
+    // "Use my location": coordinates stay in memory; the box just says "Current location".
+    let here = null;
+    $("o-locate").addEventListener("click", () => {
+      $("o-addr").value = "Finding you…";
+      navigator.geolocation.getCurrentPosition(
+        (p) => {
+          here = { lat: p.coords.latitude, lon: p.coords.longitude };
+          $("o-addr").value = "Current location"; $("o-addr").classList.add("located");
+        },
+        (err) => { $("o-addr").value = ""; alert(`Could not get your location: ${err.message}`); });
+    });
+    $("o-addr").addEventListener("input", () => { here = null; $("o-addr").classList.remove("located"); });
+
+    // ---- map: Google map when a key is available (required with Google routes), else OpenStreetMap ----
+    let mapKind = null, map = null, drawn = [], tracker = null;
+    const mapReady = (async () => {
+      const { maps_browser_key: key } = await (await fetch("/api/config")).json();
+      if (key) {
+        await new Promise((resolve, reject) => {
+          window.__gmapsReady = resolve;
+          const s = document.createElement("script");
+          s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(key)}&v=weekly&loading=async&callback=__gmapsReady`;
+          s.onerror = reject; document.head.append(s);
+        });
+        mapKind = "google";
+      } else {
+        const css = document.createElement("link"); css.rel = "stylesheet";
+        css.href = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"; document.head.append(css);
+        await new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js";
+          s.onload = resolve; s.onerror = reject; document.head.append(s);
+        });
+        mapKind = "leaflet";
+      }
+    })().catch(() => { mapKind = null; });
+
+    async function drawRoute(dots, legs, { fit = true } = {}) {
+      await mapReady;
+      if (mapKind === "google") {
+        if (!map) map = new google.maps.Map($("map"), { mapTypeControl: false, streetViewControl: false,
+                                                       fullscreenControl: false });
+        drawn.forEach((d) => d.setMap(null)); drawn = [];
+        const bounds = new google.maps.LatLngBounds();
+        for (const leg of legs) {
+          const path = leg.path.map(([lat, lng]) => ({ lat, lng }));
+          path.forEach((p) => bounds.extend(p));
+          drawn.push(new google.maps.Polyline(leg.mode === "BICYCLE"
+            ? { path, map, strokeColor: "#1d4ed8", strokeWeight: 6, strokeOpacity: leg.done ? 0.35 : 1 }
+            : { path, map, strokeOpacity: 0, icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: leg.done ? 0.35 : 1,
+                strokeColor: "#555", scale: 3 }, offset: "0", repeat: "12px" }] }));
+        }
+        for (const [p, color, title] of dots) {
+          const position = { lat: p.lat, lng: p.lon }; bounds.extend(position);
+          drawn.push(new google.maps.Marker({ position, map, title, icon: { path: google.maps.SymbolPath.CIRCLE,
+            scale: 8, fillColor: color, fillOpacity: 1, strokeColor: "#fff", strokeWeight: 2 } }));
+        }
+        if (fit) map.fitBounds(bounds, 30);
+      } else if (mapKind === "leaflet") {
+        if (!map) {
+          map = L.map("map");
+          L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+            maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
+          drawn = L.layerGroup().addTo(map);
+        }
+        drawn.clearLayers();
+        for (const leg of legs) {
+          L.polyline(leg.path, leg.mode === "BICYCLE"
+            ? { color: "#1d4ed8", weight: 6, opacity: leg.done ? 0.35 : 1 }
+            : { color: "#555", weight: 4, dashArray: "4 8", opacity: leg.done ? 0.35 : 1 }).addTo(drawn);
+        }
+        for (const [p, color, title] of dots) {
+          L.circleMarker([p.lat, p.lon], { radius: 8, color: "#fff", weight: 2, fillColor: color,
+            fillOpacity: 1 }).bindTooltip(title).addTo(drawn);
+        }
+        map.invalidateSize();
+        if (fit) map.fitBounds(L.featureGroup(drawn.getLayers()).getBounds(), { padding: [30, 30] });
+      }
+    }
+
+    // The moving arrow. follow=true keeps the map centred on it, zoomed in like turn-by-turn apps.
+    function moveTracker(pos, heading, follow) {
+      if (mapKind === "google") {
+        const icon = { path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW, scale: 6, rotation: heading,
+                       fillColor: "#1d4ed8", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 2 };
+        const position = { lat: pos[0], lng: pos[1] };
+        if (!tracker) tracker = new google.maps.Marker({ map, position, icon, zIndex: 999 });
+        else { tracker.setPosition(position); tracker.setIcon(icon); }
+        if (follow) { if (map.getZoom() < 16) map.setZoom(17); map.panTo(position); }
+      } else if (mapKind === "leaflet") {
+        if (!tracker) tracker = L.circleMarker(pos, { radius: 9, color: "#fff", weight: 3, fillColor: "#1d4ed8",
+                                                      fillOpacity: 1 }).addTo(map);
+        else tracker.setLatLng(pos);
+        if (follow) map.setView(pos, Math.max(map.getZoom(), 17), { animate: false });
+      }
+    }
+    function removeTracker() {
+      if (!tracker) return;
+      if (mapKind === "google") tracker.setMap(null); else tracker.remove();
+      tracker = null;
+    }
+
+    function gmapsLink(a, b) {
+      $("gmaps").href = `https://www.google.com/maps/dir/?api=1&travelmode=bicycling` +
+        `&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}`;
+    }
+
+    // ---- route overview ----
+    function step(text, detail, turns) {
+      const li = document.createElement("li");
+      li.textContent = text;
+      if (detail) { const d = document.createElement("div"); d.className = "detail"; d.textContent = detail; li.append(d); }
+      if (turns && turns.length) {
+        const box = document.createElement("details");
+        const sum = document.createElement("summary"); sum.textContent = `${turns.length} turns`; box.append(sum);
+        const ol = document.createElement("ol"); ol.className = "turns";
+        for (const t of turns) {
+          const item = document.createElement("li"); item.textContent = `${t.text} `;
+          const d = document.createElement("span"); d.className = "dist"; d.textContent = distance(t.meters);
+          item.append(d); ol.append(item);
+        }
+        box.append(ol); li.append(box);
+        if (text.startsWith("Bike")) box.open = true;
+      }
+      $("steps").append(li);
+    }
+
+    function dotsFor(p, endDock, origin) {
+      const dots = [];
+      if (origin) dots.push([origin, "#111", "Start"]);
+      if (p.start_dock) dots.push([p.start_dock, "#067647", `Pick up: ${p.start_dock.name}`]);
+      dots.push([endDock, "#1d4ed8", `Drop off: ${endDock.name}`]);
+      dots.push([p.destination, "#b42318", "Destination"]);
+      return dots;
+    }
+
+    function showPlan(p) {
+      const s = p.start_dock, e = p.end_dock, destName = p.destination.label || "your destination";
+      $("eta").textContent = `Arrive around ${clock(p.total_minutes)}`;
+      $("eta-sub").textContent = `${mins(p.total_minutes)} total · walk, bike, walk`;
+      $("alert").hidden = !p.at_risk;
+      $("alert").textContent = "Heads up: every dock near your destination may be full when you arrive.";
+      $("steps").replaceChildren();
+      const [w1, bk, w2] = p.route;
+      step(`Walk ${mins(s.walk_minutes)} to ${s.name}`,
+           `${s.bikes} bikes available${s.ebikes ? ` (${s.ebikes} electric)` : ""}`, w1.steps);
+      step(`Bike ${mins(e.bike_minutes)} to ${e.name}`,
+           `About ${Math.round(e.predicted_docks_on_arrival)} open docks expected when you get there`, bk.steps);
+      step(`Walk ${mins(e.walk_minutes)} to ${destName}`, null, w2.steps);
+      $("beta").hidden = !p.route.some((leg) => leg.steps.length);
+      drawRoute(dotsFor(p, e, p.origin), p.route);
+      gmapsLink(s, e);
+    }
+
+    let trip = null;
+    $("plan").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      stopNav(); $("plan-error").hidden = true;
+      const start = here || ($("o-addr").value.trim() && { address: $("o-addr").value.trim() });
+      if (!start) { $("plan-error").textContent = "Enter where you're starting from, or use your location.";
+                    $("plan-error").hidden = false; return; }
+      $("go").disabled = true; $("go").textContent = "Finding your route…";
+      try {
+        const p = await post("/api/plan", { origin: start, destination: { address: $("d-addr").value.trim() } });
+        trip = { plan: p, end: p.end_dock, destination: { lat: p.destination.lat, lon: p.destination.lon } };
+        $("plan-result").hidden = false;
+        showPlan(p);
+      } catch (err) {
+        $("plan-result").hidden = true; trip = null;
+        $("plan-error").textContent = err.message; $("plan-error").hidden = false;
+      } finally { $("go").disabled = false; $("go").textContent = "Get route"; }
+    });
+
+    // ---- simulated navigation ----
+    // Each leg: its line, cumulative distance along it, where each turn happens, and how long it takes.
+    function prepLeg(leg, endLabel) {
+      const pts = leg.path, cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + meters(pts[i - 1], pts[i]));
+      const total = Math.max(cum[cum.length - 1], 1);
+      const stepSum = leg.steps.reduce((sum, t) => sum + t.meters, 0) || total;
+      let acc = 0;
+      const turns = leg.steps.map((t) => { const at = acc * total / stepSum; acc += t.meters; return { ...t, at }; });
+      return { ...leg, pts, cum, total, turns, seconds: Math.max(leg.minutes * 60, 30), endLabel };
+    }
+    function pointAt(leg, d) {
+      const { pts, cum } = leg;
+      if (d <= 0) return { pos: pts[0], heading: bearing(pts[0], pts[1] || pts[0]) };
+      for (let i = 1; i < pts.length; i++) {
+        if (cum[i] >= d) {
+          const f = (d - cum[i - 1]) / Math.max(cum[i] - cum[i - 1], 1e-9);
+          const a = pts[i - 1], b = pts[i];
+          return { pos: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], heading: bearing(a, b) };
+        }
+      }
+      const n = pts.length;
+      return { pos: pts[n - 1], heading: bearing(pts[Math.max(n - 2, 0)], pts[n - 1]) };
+    }
+
+    const ARROWS = { TURN_LEFT: "←", TURN_SHARP_LEFT: "↙", TURN_SLIGHT_LEFT: "↖", UTURN_LEFT: "↶", FORK_LEFT: "↖",
+                     RAMP_LEFT: "↖", TURN_RIGHT: "→", TURN_SHARP_RIGHT: "↘", TURN_SLIGHT_RIGHT: "↗", UTURN_RIGHT: "↷",
+                     FORK_RIGHT: "↗", RAMP_RIGHT: "↗", ROUNDABOUT_LEFT: "⟲", ROUNDABOUT_RIGHT: "⟳",
+                     STRAIGHT: "↑", NAME_CHANGE: "↑", MERGE: "↑", DEPART: "↑", FERRY: "⛴" };
+
+    let nav = null;
+
+    function navLog(text, cls) {
+      const li = document.createElement("li"); li.textContent = text; if (cls) li.className = cls;
+      $("nav-log").prepend(li);
+    }
+
+    function startNav() {
+      if (!trip) return;
+      const p = trip.plan;
+      nav = {
+        legs: [prepLeg(p.route[0], `Pick up a bike at ${p.start_dock.name}`),
+               prepLeg(p.route[1], `Dock your bike at ${p.end_dock.name}`),
+               prepLeg(p.route[2], `You've arrived at ${p.destination.label || "your destination"}`)],
+        i: 0, d: 0, last: performance.now(), lastCheck: 0, checking: false, pretendFull: false, rerouteUntil: 0,
+        origin: p.origin,
+      };
+      $("overview").hidden = true; $("nav").hidden = false; $("nav-log").replaceChildren();
+      $("start-nav").hidden = true; $("stop-nav").hidden = false; $("fill-dock").hidden = false;
+      navLog("Navigation started.");
+      nav.timer = setInterval(navTick, 100);
+      navTick();
+    }
+
+    function stopNav() {
+      if (nav) clearInterval(nav.timer);
+      nav = null; removeTracker();
+      $("nav").hidden = true; $("overview").hidden = false; $("nav").classList.remove("reroute");
+      $("start-nav").hidden = false; $("stop-nav").hidden = true; $("fill-dock").hidden = true;
+      if (trip) drawRoute(dotsFor(trip.plan, trip.end, trip.plan.origin), trip.plan.route);
+    }
+
+    function legName(leg) { return leg.mode === "BICYCLE" ? "🚲 Biking" : "🚶 Walking"; }
+
+    function navTick() {
+      if (!nav || !nav.timer) return;
+      const now = performance.now(), dt = (now - nav.last) / 1000; nav.last = now;
+      const speed = Number($("speed").value);
+      let leg = nav.legs[nav.i];
+      nav.d += leg.total / leg.seconds * dt * speed;
+
+      if (nav.d >= leg.total) {                            // reached the end of this leg
+        navLog(leg.endLabel + ".");
+        if (nav.i === nav.legs.length - 1) { finishNav(leg); return; }
+        nav.i += 1; nav.d = 0; leg = nav.legs[nav.i];
+        redrawNav();
+      }
+
+      const { pos, heading } = pointAt(leg, nav.d);
+      moveTracker(pos, heading, true);
+      nav.pos = pos;
+
+      // Banner: the next turn ahead of us, or the end of this leg.
+      const next = leg.turns.find((t) => t.at > nav.d + 3 && t.maneuver !== "DEPART");
+      const ahead = next ? next.at - nav.d : leg.total - nav.d;
+      const after = next ? leg.turns[leg.turns.indexOf(next) + 1] : null;
+      if (now > nav.rerouteUntil) {
+        $("nav").classList.remove("reroute");
+        $("nav-arrow").textContent = next ? (ARROWS[next.maneuver] || "↑") : (nav.i === nav.legs.length - 1 ? "🏁" : "📍");
+        $("nav-dist").textContent = ahead < 15 ? "Now" : `In ${distance(ahead)}`;
+        $("nav-text").textContent = next ? next.text : leg.endLabel;
+        $("nav-then").hidden = !(next && ahead < 250);
+        $("nav-then").textContent = after ? `Then: ${after.text}` : `Then: ${leg.endLabel}`;
+      }
+
+      // Time left: rest of this leg + the legs after it.
+      let secondsLeft = (1 - nav.d / leg.total) * leg.seconds;
+      for (let k = nav.i + 1; k < nav.legs.length; k++) secondsLeft += nav.legs[k].seconds;
+      $("nav-eta").textContent = `Arrive ${clock(secondsLeft / 60)}`;
+      $("nav-left").textContent = `· ${mins(secondsLeft / 60)} left`;
+      $("nav-leg").textContent = legName(leg);
+
+      // While biking, ask the server about the drop-off dock every 15 seconds (or right away when testing).
+      if (leg.mode === "BICYCLE" && !nav.checking && (now - nav.lastCheck > 15000 || nav.pretendFull)) checkDock();
+    }
+
+    async function checkDock() {
+      nav.checking = true; nav.lastCheck = performance.now();
+      const pretend = nav.pretendFull; nav.pretendFull = false;
+      try {
+        const r = await post("/api/reroute", { position: { lat: nav.pos[0], lon: nav.pos[1] },
+                                               station_id: trip.end.station_id, destination: trip.destination,
+                                               pretend_full: pretend });
+        if (!nav) return;
+        if (r.reroute) applyReroute(r);
+        else navLog(`Checked ${trip.end.name}: ${r.docks_now} open docks. ${r.warning || "Keep going."}`);
+      } catch (err) { if (nav) navLog(`Dock check failed: ${err.message}`); }
+      finally { if (nav) nav.checking = false; }
+    }
+
+    function applyReroute(r) {
+      const dock = r.new_end_dock;
+      trip.end = dock;
+      const doneLegs = nav.legs.slice(0, nav.i).map((l) => ({ ...l, done: true }));
+      nav.legs = [...doneLegs,
+                  prepLeg(r.route[0], `Dock your bike at ${dock.name}`),
+                  prepLeg(r.route[1], `You've arrived at ${trip.plan.destination.label || "your destination"}`)];
+      nav.d = 0;
+      nav.rerouteUntil = performance.now() + 3500;
+      $("nav").classList.add("reroute");
+      $("nav-arrow").textContent = "⟳";
+      $("nav-dist").textContent = "Rerouting";
+      $("nav-text").textContent = `${r.reason} New dock: ${dock.name} (${dock.docks} open).`;
+      $("nav-then").hidden = true;
+      navLog(`Rerouted: ${r.reason} Now heading to ${dock.name}.`, "reroute");
+      redrawNav();
+      gmapsLink({ lat: nav.pos[0], lon: nav.pos[1] }, dock);
+    }
+
+    function redrawNav() {
+      const legs = nav.legs.map((l, k) => ({ ...l, done: k < nav.i || l.done }));
+      drawRoute(dotsFor({ ...trip.plan, start_dock: nav.i === 0 ? trip.plan.start_dock : null }, trip.end, nav.origin),
+                legs, { fit: false });
+    }
+
+    function finishNav(leg) {
+      clearInterval(nav.timer); nav.timer = null;
+      moveTracker(leg.pts[leg.pts.length - 1], 0, true);
+      $("nav-arrow").textContent = "🏁"; $("nav-dist").textContent = "Arrived";
+      $("nav-text").textContent = leg.endLabel; $("nav-then").hidden = true;
+      $("nav-eta").textContent = ""; $("nav-left").textContent = "";
+      $("fill-dock").hidden = true;
+    }
+
+    $("start-nav").addEventListener("click", () => { startNav(); $("nav").scrollIntoView({ behavior: "smooth" }); });
+    $("stop-nav").addEventListener("click", stopNav);
+    $("fill-dock").addEventListener("click", () => {
+      if (!nav) return;
+      if (nav.legs[nav.i].mode !== "BICYCLE") { navLog("You can test a full dock once you're on the bike."); return; }
+      nav.pretendFull = true;
+    });
   </script>
 </body>
 </html>

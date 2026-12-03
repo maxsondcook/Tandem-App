@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { drawRoute, moveTracker, removeTracker } from "./map.js";
+import { applyTranscript, recognitionConstructor, speechRecognitionSupported } from "./speech.js";
 
 const clock = (minutesFromNow) =>
   new Date(Date.now() + minutesFromNow * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -41,7 +42,7 @@ function newSession() {
   return crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
 }
 
-function AddressField({ id, value, onValue, pickedRef, required, placeholder, className }) {
+function AddressField({ id, value, onValue, pickedRef, required, placeholder, className, spoken }) {
   const [items, setItems] = useState([]);
   const [note, setNote] = useState(null);
   const [open, setOpen] = useState(false);
@@ -78,13 +79,14 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
     if (it.place_id) fillZip(it, shown);
   }
 
-  async function lookup(q) {
+  async function lookup(q, fromSpeech = false) {
     const mine = ++seq.current;
     session.current ||= newSession();
     try {
       const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}&session=${session.current}`);
       const data = await res.json();
-      if (mine !== seq.current || document.activeElement !== inputRef.current) return;
+      if (mine !== seq.current) return;
+      if (!fromSpeech && document.activeElement !== inputRef.current) return;
       if (!res.ok) {
         setItems([]);
         setNote(data.error);
@@ -117,6 +119,23 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
     }
     timer.current = setTimeout(() => lookup(q), 250);
   }
+
+  useEffect(() => {
+    if (!spoken) return undefined;
+    pickedRef.current = null;
+    clearTimeout(timer.current);
+    const q = value.trim();
+    if (q.length < 3) {
+      seq.current += 1;
+      setItems([]);
+      close();
+      return undefined;
+    }
+    timer.current = setTimeout(() => lookup(q, true), 250);
+    return () => clearTimeout(timer.current);
+    // spoken bumps once per recognition result; value is the transcript from that render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spoken]);
 
   function onKeyDown(e) {
     if (!open || !items.length) return;
@@ -255,6 +274,9 @@ export default function App() {
   const [log, setLog] = useState([]);
   const [speed, setSpeed] = useState("30");
   const [link, setLink] = useState("#");
+  const [speechOk, setSpeechOk] = useState(speechRecognitionSupported);
+  const [listening, setListening] = useState(null);
+  const [spoken, setSpoken] = useState({ origin: 0, destination: 0 });
 
   const here = useRef(null);
   const originPicked = useRef(null);
@@ -264,7 +286,73 @@ export default function App() {
   const speedRef = useRef(speed);
   const mapEl = useRef(null);
   const navEl = useRef(null);
+  const recRef = useRef(null);
+  const listeningRef = useRef(null);
   speedRef.current = speed;
+
+  function writeSpoken(field, text) {
+    const clipped = text.slice(0, 200);
+    if (field === "origin") {
+      setOrigin(clipped);
+      here.current = null;
+      setLocated(false);
+      originPicked.current = null;
+    } else {
+      setDestination(clipped);
+      destPicked.current = null;
+    }
+    setSpoken((prev) => ({ ...prev, [field]: prev[field] + 1 }));
+  }
+
+  function stopListening() {
+    listeningRef.current = null;
+    setListening(null);
+    const rec = recRef.current;
+    recRef.current = null;
+    try { rec?.abort(); } catch { /* already stopped */ }
+  }
+
+  function startListening(field) {
+    const Ctor = recognitionConstructor();
+    if (!Ctor) {
+      setSpeechOk(false);
+      return;
+    }
+    const previous = recRef.current;
+    const rec = new Ctor();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.lang = "en-US";
+    rec.onresult = (event) => {
+      if (listeningRef.current !== field || recRef.current !== rec) return;
+      let raw = "";
+      for (let i = 0; i < event.results.length; i++) raw += event.results[i][0].transcript;
+      const { text, stop } = applyTranscript(raw);
+      writeSpoken(field, text);
+      if (stop) stopListening();
+    };
+    rec.onerror = (event) => {
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        setSpeechOk(false);
+        stopListening();
+      }
+    };
+    rec.onend = () => {
+      if (listeningRef.current === field && recRef.current === rec) {
+        try { rec.start(); } catch { /* browser still holds the mic */ }
+      }
+    };
+    recRef.current = rec;
+    listeningRef.current = field;
+    setListening(field);
+    writeSpoken(field, "");
+    try { previous?.abort(); } catch { /* already stopped */ }
+    try {
+      rec.start();
+    } catch {
+      stopListening();
+    }
+  }
 
   useEffect(() => {
     let stop = false;
@@ -554,20 +642,34 @@ export default function App() {
                 pickedRef={originPicked}
                 placeholder="Your address"
                 className={located ? "located" : undefined}
+                spoken={spoken.origin}
               />
+              {speechOk ? (
+                <button type="button" id="o-speak" onClick={() => startListening("origin")}>
+                  {listening === "origin" ? "Listening…" : "Speak"}
+                </button>
+              ) : null}
               <button type="button" id="o-locate" onClick={locate}>Use my location</button>
             </span>
           </label>
           <label htmlFor="d-addr">
             Destination
-            <AddressField
-              id="d-addr"
-              value={destination}
-              onValue={setDestination}
-              pickedRef={destPicked}
-              placeholder="Where are you going?"
-              required
-            />
+            <span className="row">
+              <AddressField
+                id="d-addr"
+                value={destination}
+                onValue={setDestination}
+                pickedRef={destPicked}
+                placeholder="Where are you going?"
+                required
+                spoken={spoken.destination}
+              />
+              {speechOk ? (
+                <button type="button" id="d-speak" onClick={() => startListening("destination")}>
+                  {listening === "destination" ? "Listening…" : "Speak"}
+                </button>
+              ) : null}
+            </span>
           </label>
           <button type="submit" id="go" className="primary" disabled={busy}>
             {busy ? "Finding your route…" : "Get route"}

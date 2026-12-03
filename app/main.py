@@ -20,7 +20,7 @@ from app import budget, db
 from app.live import feed
 from app.model import MINUTES_AHEAD, decide, minutes_after_4pm, predict_docks
 from app.planner import check_reroute, plan_trip
-from app.routing import geocode, get_router, google_key, meters_between
+from app.routing import geocode, geocode_place_id, get_router, google_key, meters_between, suggest
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -125,19 +125,22 @@ if os.environ.get("LIVE_FEED", "1") == "1":
     feed.start()
 
 # Routes below may call Google (paid per request), so cap each client.
+# Typing fires a suggestion lookup every few keystrokes, so it gets its own, larger allowance.
 RATE_LIMIT = int(os.environ.get("RATE_LIMIT_PER_MIN", "30"))
-_hits: dict[str, deque] = defaultdict(deque)
+SUGGEST_RATE_LIMIT = int(os.environ.get("SUGGEST_RATE_LIMIT_PER_MIN", "90"))
+_hits: dict[tuple[str, str], deque] = defaultdict(deque)
 _hits_lock = threading.Lock()
 
 
-def _rate_limited() -> bool:
+def _rate_limited(bucket: str = "api") -> bool:
     ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?").split(",")[0].strip()
+    limit = SUGGEST_RATE_LIMIT if bucket == "suggest" else RATE_LIMIT
     now = time.time()
     with _hits_lock:
-        q = _hits[ip]
+        q = _hits[(bucket, ip)]
         while q and q[0] < now - 60:
             q.popleft()
-        if len(q) >= RATE_LIMIT:
+        if len(q) >= limit:
             return True
         q.append(now)
         return False
@@ -158,7 +161,17 @@ class PlaceNotFound(Exception):
 
 
 def _place(obj) -> tuple[tuple[float, float], str | None]:
-    """{address} or {lat, lon} -> ((lat, lon), label). Raises ValueError / PlaceNotFound."""
+    """{address}, {place_id} or {lat, lon[, label]} -> ((lat, lon), label).
+
+    place_id and lat/lon+label come from a picked suggestion. Raises ValueError / PlaceNotFound."""
+    if isinstance(obj, dict) and "place_id" in obj:
+        place_id = str(obj["place_id"]).strip()
+        if not place_id or len(place_id) > 300:
+            raise ValueError("place_id must be 1-300 characters")
+        found = geocode_place_id(place_id, google_key())
+        if not found:
+            raise PlaceNotFound("Couldn't find that place; try typing the address again.")
+        return (found["lat"], found["lon"]), found["label"]
     if isinstance(obj, dict) and "address" in obj:
         address = str(obj["address"]).strip()
         if not address or len(address) > 200:
@@ -167,7 +180,8 @@ def _place(obj) -> tuple[tuple[float, float], str | None]:
         if not found:
             raise PlaceNotFound(f"Couldn't find \"{address}\" in New York City.")
         return (found["lat"], found["lon"]), found["label"]
-    return _point(obj), None
+    label = obj.get("label") if isinstance(obj, dict) else None
+    return _point(obj), (str(label)[:120] if label else None)
 
 
 def _feed_ready():
@@ -242,6 +256,38 @@ def geocode_address():
     except Exception as exc:
         return jsonify(error=f"Address lookup failed: {exc}"), 502
     return (jsonify(found), 200) if found else (jsonify(error="Couldn't find that address."), 404)
+
+
+@app.get("/api/suggest")
+def suggest_places():
+    """?q=partial address -> up to 5 matching places in NYC, each with city + ZIP to pick from."""
+    q = request.args.get("q", "").strip()
+    session = request.args.get("session", "")[:64] or None
+    if len(q) > 200:
+        return jsonify(error="Query must be up to 200 characters."), 400
+    if len(q) < 3:
+        return jsonify([])
+    if _rate_limited("suggest"):
+        return jsonify(error="Too many requests; wait a minute."), 429
+    try:
+        return jsonify(suggest(q, google_key(), session=session))
+    except Exception as exc:
+        return jsonify(error=f"Suggestions unavailable: {exc}"), 502
+
+
+@app.post("/api/place")
+def place_details():
+    """{place_id} of a picked Google suggestion -> {lat, lon, label, address} (address has the ZIP)."""
+    if _rate_limited("suggest"):
+        return jsonify(error="Too many requests; wait a minute."), 429
+    place_id = str((request.get_json(silent=True) or {}).get("place_id", "")).strip()
+    if not place_id or len(place_id) > 300:
+        return jsonify(error="Send a place_id."), 400
+    try:
+        found = geocode_place_id(place_id, google_key())
+    except Exception as exc:
+        return jsonify(error=f"Place lookup failed: {exc}"), 502
+    return (jsonify(found), 200) if found else (jsonify(error="Couldn't find that place."), 404)
 
 
 @app.post("/api/plan")

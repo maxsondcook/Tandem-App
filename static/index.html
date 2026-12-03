@@ -29,6 +29,17 @@
     #alert { padding: 0.7rem 0.9rem; border-radius: 8px; background: #fef3f2; color: #b42318; font-weight: 600; }
     #beta { font-size: 0.8rem; }
 
+    /* address suggestions */
+    .ac { position: relative; flex: 1; display: grid; }
+    .ac-list { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; margin: 0; padding: 0.25rem 0;
+               list-style: none; background: #fff; border: 1px solid #bbb; border-radius: 8px;
+               box-shadow: 0 6px 18px rgba(0,0,0,.12); font-weight: 400; }
+    .ac-list li { padding: 0.5rem 0.75rem; cursor: pointer; display: grid; gap: 0.1rem; }
+    .ac-list li[aria-selected="true"], .ac-list li:hover { background: #eef6ff; }
+    .ac-list .main { font-weight: 600; }
+    .ac-list .sub { color: #666; font-size: 0.88rem; }
+    .ac-list .note { color: #888; font-size: 0.85rem; cursor: default; }
+
     /* navigation banner */
     #nav { position: sticky; top: 0; z-index: 10; margin-top: 1rem; border-radius: 12px; overflow: hidden;
            box-shadow: 0 4px 14px rgba(0,0,0,.15); }
@@ -52,12 +63,20 @@
     <form id="plan">
       <label for="o-addr">Starting from
         <span class="row">
-          <input id="o-addr" type="text" placeholder="Your address" maxlength="200" autocomplete="street-address">
+          <span class="ac">
+            <input id="o-addr" type="text" placeholder="Your address" maxlength="200" autocomplete="off"
+                   role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="o-list">
+            <ul class="ac-list" id="o-list" role="listbox" hidden></ul>
+          </span>
           <button type="button" id="o-locate">Use my location</button>
         </span>
       </label>
       <label for="d-addr">Destination
-        <input id="d-addr" type="text" placeholder="Where are you going?" maxlength="200" required>
+        <span class="ac">
+          <input id="d-addr" type="text" placeholder="Where are you going?" maxlength="200" required autocomplete="off"
+                 role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="d-list">
+          <ul class="ac-list" id="d-list" role="listbox" hidden></ul>
+        </span>
       </label>
       <button type="submit" id="go" class="primary">Get route</button>
     </form>
@@ -150,6 +169,90 @@
         (err) => { $("o-addr").value = ""; alert(`Could not get your location: ${err.message}`); });
     });
     $("o-addr").addEventListener("input", () => { here = null; $("o-addr").classList.remove("located"); });
+
+    // ---- address suggestions: type 3+ letters, pick a place with its street, city and ZIP ----
+    // A pick is remembered as exact coordinates (or a Google place ID) so the server doesn't have to guess.
+    function autocomplete(input, list) {
+      let items = [], active = -1, timer = null, seq = 0, session = null;
+      const state = { picked: null };
+      const newSession = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2));
+
+      function close() { list.hidden = true; input.setAttribute("aria-expanded", "false");
+                         input.removeAttribute("aria-activedescendant"); active = -1; }
+      function highlight(i) {
+        active = i;
+        [...list.children].forEach((li, k) => li.setAttribute("aria-selected", String(k === i)));
+        if (i >= 0) input.setAttribute("aria-activedescendant", `${list.id}-${i}`);
+        else input.removeAttribute("aria-activedescendant");
+      }
+      function render(note) {
+        list.replaceChildren();
+        items.forEach((it, i) => {
+          const li = document.createElement("li");
+          li.id = `${list.id}-${i}`; li.setAttribute("role", "option");
+          const main = document.createElement("span"); main.className = "main"; main.textContent = it.label;
+          const sub = document.createElement("span"); sub.className = "sub"; sub.textContent = it.detail || "";
+          li.append(main, sub);
+          li.addEventListener("mousedown", (e) => { e.preventDefault(); pick(i); });
+          list.append(li);
+        });
+        if (note) { const li = document.createElement("li"); li.className = "note"; li.textContent = note; list.append(li); }
+        list.hidden = !items.length && !note;
+        input.setAttribute("aria-expanded", String(!list.hidden));
+        highlight(-1);
+      }
+      function pick(i) {
+        const it = items[i];
+        input.value = it.detail ? `${it.label}, ${it.detail}` : it.label;
+        state.picked = it.place_id ? { place_id: it.place_id }
+                                   : { lat: it.lat, lon: it.lon, label: it.label };
+        session = null; close();
+        input.dispatchEvent(new CustomEvent("place-picked"));
+        if (it.place_id) fillZip(it, input.value);
+      }
+      // Google's list has no ZIP, so after a pick look up the full address and show that instead.
+      async function fillZip(it, shown) {
+        try {
+          const p = await post("/api/place", { place_id: it.place_id });
+          if (input.value !== shown) return;                       // the rider kept typing
+          const first = p.address.split(",")[0].toLowerCase();
+          const sameName = first === it.label.toLowerCase() || /^\d/.test(it.label);
+          input.value = sameName ? p.address : `${it.label}, ${p.address}`;
+          state.picked = { lat: p.lat, lon: p.lon, label: it.label };
+        } catch { /* keep the place ID; /api/plan can still resolve it */ }
+      }
+      async function lookup(q) {
+        const mine = ++seq;
+        session ||= newSession();
+        try {
+          const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}&session=${session}`);
+          const data = await res.json();
+          if (mine !== seq || document.activeElement !== input) return;   // a newer keystroke won
+          if (!res.ok) { items = []; render(data.error); return; }
+          items = data; render(items.length ? null : "No matches in New York City");
+        } catch { if (mine === seq) { items = []; render("Suggestions unavailable right now"); } }
+      }
+
+      input.addEventListener("input", () => {
+        state.picked = null;
+        clearTimeout(timer);
+        const q = input.value.trim();
+        if (q.length < 3) { seq++; items = []; close(); return; }
+        timer = setTimeout(() => lookup(q), 250);
+      });
+      input.addEventListener("keydown", (e) => {
+        if (list.hidden || !items.length) return;
+        if (e.key === "ArrowDown") { e.preventDefault(); highlight((active + 1) % items.length); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); highlight((active - 1 + items.length) % items.length); }
+        else if (e.key === "Enter" && active >= 0) { e.preventDefault(); pick(active); }
+        else if (e.key === "Escape") close();
+      });
+      input.addEventListener("blur", close);
+      return state;
+    }
+    const originAc = autocomplete($("o-addr"), $("o-list"));
+    const destAc = autocomplete($("d-addr"), $("d-list"));
+    $("o-addr").addEventListener("place-picked", () => { here = null; $("o-addr").classList.remove("located"); });
 
     // ---- map: Google map when a key is available (required with Google routes), else OpenStreetMap ----
     let mapKind = null, map = null, drawn = [], tracker = null;
@@ -296,12 +399,12 @@
     $("plan").addEventListener("submit", async (event) => {
       event.preventDefault();
       stopNav(); $("plan-error").hidden = true;
-      const start = here || ($("o-addr").value.trim() && { address: $("o-addr").value.trim() });
+      const start = here || originAc.picked || ($("o-addr").value.trim() && { address: $("o-addr").value.trim() });
       if (!start) { $("plan-error").textContent = "Enter where you're starting from, or use your location.";
                     $("plan-error").hidden = false; return; }
       $("go").disabled = true; $("go").textContent = "Finding your route…";
       try {
-        const p = await post("/api/plan", { origin: start, destination: { address: $("d-addr").value.trim() } });
+        const p = await post("/api/plan", { origin: start, destination: destAc.picked || { address: $("d-addr").value.trim() } });
         trip = { plan: p, end: p.end_dock, destination: { lat: p.destination.lat, lon: p.destination.lon } };
         $("plan-result").hidden = false;
         showPlan(p);

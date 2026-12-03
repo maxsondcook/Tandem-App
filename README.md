@@ -15,7 +15,7 @@ app/model_v1.json       fitted coefficients, copied from tandem-model
 app/db.py               Postgres access (reads DATABASE_URL)
 app/live.py             live Citi Bike feed, polled in the background and kept in memory
 app/planner.py          picks the start + end dock for a trip; decides when to reroute
-app/routing.py          walking/biking times (Google Routes, or straight-line estimates) + geocoding
+app/routing.py          walking/biking times (Google Routes, or straight-line estimates), geocoding + address suggestions
 static/index.html       the page (HTML + inline JS, no build step)
 db/schema.sql           schema
 scripts/load_sample.py  creates the schema + loads data/citibike_rush_hour_sample.csv if empty
@@ -110,9 +110,17 @@ Riders never see coordinates. This works without the database or a Google key: w
 addresses are looked up with OpenStreetMap (Nominatim, 1 request/second), times are straight-line
 estimates and the route is drawn as straight lines.
 
+**Address suggestions.** After 3 letters, both address boxes show up to 5 matching places in NYC,
+each with its street, borough/city and ZIP (`GET /api/suggest?q=`), so "75 3rd" can be told apart
+from "75 East 3rd St" or Brooklyn's "75 South 3rd St". Picking one sends its exact location to
+`/api/plan`, so the server doesn't guess. Suggestions come from Google Places Autocomplete with a
+key, otherwise from [Photon](https://photon.komoot.io) (free OpenStreetMap search made for type-ahead;
+Nominatim's policy forbids autocomplete). Typing has its own rate limit (`SUGGEST_RATE_LIMIT_PER_MIN`,
+default 90) so it doesn't use up the 30 route requests a minute.
+
 **Google Maps (optional).** With a key, addresses, travel times and street-following route lines all
-come from Google. In Google Cloud, turn on the **Routes API** and **Geocoding API**, create
-an API key restricted to those two APIs, and add `GOOGLE_MAPS_API_KEY=...` to `.env`. Keep the key on
+come from Google. In Google Cloud, turn on the **Routes API**, **Geocoding API** and **Places API (New)**, create
+an API key restricted to those three APIs, and add `GOOGLE_MAPS_API_KEY=...` to `.env`. Keep the key on
 the server; never put it in the page.
 
 **Daily Google spending cap.** `app/budget.py` counts every Google call. Each API gets a daily

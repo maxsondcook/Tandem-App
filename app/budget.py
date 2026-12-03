@@ -24,9 +24,10 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 # sku: (free units per month, US$ per 1,000 units, share of the daily budget)
 SKUS = {
     "route_matrix": (10_000, 5.00, 0.40),   # Routes: Compute Route Matrix Essentials (per element)
-    "routes": (10_000, 5.00, 0.30),         # Routes: Compute Routes Essentials (per request)
-    "geocoding": (10_000, 5.00, 0.10),      # Geocoding (per request)
-    "map_loads": (10_000, 7.00, 0.20),      # Maps JavaScript API dynamic map loads
+    "routes": (10_000, 5.00, 0.25),         # Routes: Compute Routes Essentials (per request)
+    "geocoding": (10_000, 5.00, 0.10),      # Geocoding (per request, incl. picked suggestions)
+    "map_loads": (10_000, 7.00, 0.15),      # Maps JavaScript API dynamic map loads
+    "autocomplete": (10_000, 2.83, 0.10),   # Places Autocomplete (New) requests (per keystroke batch)
 }
 
 _lock = threading.Lock()

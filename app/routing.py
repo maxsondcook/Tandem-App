@@ -1,9 +1,11 @@
 """Travel times, route lines and address lookup.
 
 With GOOGLE_MAPS_API_KEY set, walking and biking times and route lines come from the Google
-Routes API, and addresses are looked up with the Geocoding API. Without a key, times are
-estimated from straight-line distance, routes are drawn as straight lines, and addresses go
-to OpenStreetMap's free Nominatim service (max 1 request/second, fine for local testing).
+Routes API, addresses are looked up with the Geocoding API, and type-ahead suggestions come
+from Places Autocomplete (New). Without a key, times are estimated from straight-line distance,
+routes are drawn as straight lines, addresses go to OpenStreetMap's free Nominatim service
+(max 1 request/second, fine for local testing), and suggestions come from Photon, a free
+OpenStreetMap search built for type-ahead (Nominatim's policy forbids autocomplete).
 """
 
 from __future__ import annotations
@@ -34,6 +36,10 @@ NYC_VIEWBOX = "-74.259,40.917,-73.700,40.477"
 USER_AGENT = "Tandem/1.0 (student project)"
 GEOCODE_URL = "https://maps.googleapis.com/maps/api/geocode/json"
 NYC_BOUNDS = "40.477,-74.259|40.917,-73.700"
+AUTOCOMPLETE_URL = "https://places.googleapis.com/v1/places:autocomplete"
+PHOTON_URL = "https://photon.komoot.io/api/"
+NYC_CENTER = (40.7484, -73.9857)
+STATE_ABBR = {"New York": "NY", "New Jersey": "NJ", "Connecticut": "CT"}
 
 
 def meters_between(a: Point, b: Point) -> float:
@@ -203,6 +209,112 @@ def _geocode_google(address: str, api_key: str) -> dict | None:
     loc = top["geometry"]["location"]
     return {"lat": loc["lat"], "lon": loc["lng"],
             "label": top.get("formatted_address", address).split(",")[0]}
+
+
+def geocode_place_id(place_id: str, api_key: str | None = None) -> dict | None:
+    """A Google place ID (from a picked suggestion) -> {lat, lon, label, address}. None if unknown.
+
+    address is the full street address with ZIP ("4 Pennsylvania Plaza, New York, NY 10001"),
+    which Google's suggestion list doesn't include."""
+    if not api_key or not budget.spend("geocoding"):
+        return None
+    query = urllib.parse.urlencode({"place_id": place_id, "key": api_key})
+    data = _get_json(urllib.request.Request(f"{GEOCODE_URL}?{query}"))
+    if data.get("status") != "OK" or not data.get("results"):
+        return None
+    top = data["results"][0]
+    loc = top["geometry"]["location"]
+    address = top.get("formatted_address", "").removesuffix(", USA")
+    return {"lat": loc["lat"], "lon": loc["lng"], "label": address.split(",")[0], "address": address}
+
+
+# ---- type-ahead suggestions --------------------------------------------------
+
+_suggest_cache: dict[str, list[dict]] = {}
+
+
+def _get_json(req: urllib.request.Request):
+    with urllib.request.urlopen(req, timeout=5) as res:
+        return json.load(res)
+
+
+def parse_photon(data: dict) -> list[dict]:
+    """Photon GeoJSON -> [{label, detail, lat, lon}]. detail is "street, city, ST ZIP"."""
+    out = []
+    for f in data.get("features", []):
+        p, (lon, lat) = f.get("properties", {}), f["geometry"]["coordinates"]
+        street = " ".join(x for x in (p.get("housenumber"), p.get("street")) if x)
+        label = p.get("name") or street
+        if not label or p.get("state") == "New Jersey":   # the NYC box overlaps NJ; Citi Bike NYC doesn't
+            continue
+        state = STATE_ABBR.get(p.get("state", ""), p.get("state", ""))
+        region = " ".join(x for x in (state, p.get("postcode")) if x)
+        parts = [street if street != label else None, p.get("district"), p.get("city"), region]
+        detail = ", ".join(x for x in parts if x and x != label)
+        if any(o["label"] == label and o["detail"] == detail for o in out):
+            continue                       # e.g. two segments of the same street in the same ZIP
+        out.append({"label": label, "detail": detail, "lat": lat, "lon": lon})
+    return out
+
+
+def parse_google(data: dict) -> list[dict]:
+    """Places Autocomplete (New) -> [{label, detail, place_id}]."""
+    out = []
+    for s in data.get("suggestions", []):
+        pp = s.get("placePrediction")
+        if not pp:
+            continue
+        fmt = pp.get("structuredFormat", {})
+        if pp["text"]["text"].endswith(", NJ, USA"):       # the NYC box overlaps NJ; Citi Bike NYC doesn't
+            continue
+        out.append({"label": fmt.get("mainText", {}).get("text") or pp["text"]["text"],
+                    "detail": fmt.get("secondaryText", {}).get("text", ""),
+                    "place_id": pp["placeId"]})
+    return out
+
+
+def _suggest_google(text: str, api_key: str, session: str | None) -> list[dict]:
+    lat_s, lon_w, lat_n, lon_e = 40.477, -74.259, 40.917, -73.700
+    body = {"input": text, "includedRegionCodes": ["us"],
+            "locationRestriction": {"rectangle": {"low": {"latitude": lat_s, "longitude": lon_w},
+                                                  "high": {"latitude": lat_n, "longitude": lon_e}}}}
+    if session:
+        body["sessionToken"] = session
+    req = urllib.request.Request(AUTOCOMPLETE_URL, data=json.dumps(body).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "X-Goog-Api-Key": api_key})
+    return parse_google(_get_json(req))
+
+
+def _suggest_photon(text: str) -> list[dict]:
+    lon_w, lat_n, lon_e, lat_s = map(float, NYC_VIEWBOX.split(","))
+    query = urllib.parse.urlencode({"q": text, "limit": 6, "lang": "en",
+                                    "bbox": f"{lon_w},{lat_s},{lon_e},{lat_n}",
+                                    "lat": NYC_CENTER[0], "lon": NYC_CENTER[1]})
+    req = urllib.request.Request(f"{PHOTON_URL}?{query}", headers={"User-Agent": USER_AGENT})
+    return parse_photon(_get_json(req))[:5]
+
+
+def suggest(text: str, api_key: str | None = None, session: str | None = None) -> list[dict]:
+    """Partial address -> up to 5 places in New York City, each with its city and ZIP.
+
+    Google Places Autocomplete with a key (falls back to Photon if it fails or is over
+    budget); otherwise Photon. Results are cached by text.
+    """
+    cache_key = " ".join(text.lower().split())
+    if cache_key in _suggest_cache:
+        return _suggest_cache[cache_key]
+    found = None
+    if api_key and budget.spend("autocomplete"):
+        try:
+            found = _suggest_google(text, api_key, session)
+        except Exception as exc:  # e.g. Places API (New) not enabled
+            log.warning("Google autocomplete unavailable, using Photon: %s", exc)
+    if found is None:
+        found = _suggest_photon(text)
+    if len(_suggest_cache) > 1000:
+        _suggest_cache.clear()
+    _suggest_cache[cache_key] = found
+    return found
 
 
 def google_key() -> str | None:

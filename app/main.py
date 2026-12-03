@@ -332,3 +332,7 @@ def reroute():
         return busy
     return jsonify(check_reroute(feed, get_router(), position, station_id, destination,
                                  pretend_full=body.get("pretend_full") is True))
+
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=8000, debug=True)

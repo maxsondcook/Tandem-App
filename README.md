@@ -9,6 +9,7 @@ The app holds only the fitted model and the decision rule. Fitting and evaluatio
 [tandem-model](https://github.com/maxsondcook/tandem-model).
 
 ```
+app.py                  run locally with: python app.py
 app/main.py             Flask routes; serves static/index.html
 app/model.py            model v1 prediction + decision rule (applies app/model_v1.json)
 app/model_v1.json       fitted coefficients, copied from tandem-model
@@ -101,7 +102,7 @@ similar docks.
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env   # paste the Postgres *public* URL from Railway → Postgres → Connect
-set -a; source .env; set +a; flask --app app.main run --port 8000
+set -a; source .env; set +a; python3 -m app.main
 ```
 
 Open http://localhost:8000. Under **Where to?**, type a starting address (or press *Use my location*)

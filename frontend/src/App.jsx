@@ -1,0 +1,668 @@
+import { useEffect, useRef, useState } from "react";
+import { drawRoute, moveTracker, removeTracker } from "./map.js";
+
+const clock = (minutesFromNow) =>
+  new Date(Date.now() + minutesFromNow * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const mins = (m) => `${Math.max(1, Math.round(m))} min`;
+const distance = (m) => (m >= 160 ? `${(m / 1609.34).toFixed(1)} mi` : `${Math.max(10, Math.round(m * 3.281 / 10) * 10)} ft`);
+
+const rad = (d) => (d * Math.PI) / 180;
+function meters(a, b) {
+  const h = Math.sin(rad(b[0] - a[0]) / 2) ** 2
+    + Math.cos(rad(a[0])) * Math.cos(rad(b[0])) * Math.sin(rad(b[1] - a[1]) / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(h));
+}
+function bearing(a, b) {
+  const y = Math.sin(rad(b[1] - a[1])) * Math.cos(rad(b[0]));
+  const x = Math.cos(rad(a[0])) * Math.sin(rad(b[0]))
+    - Math.sin(rad(a[0])) * Math.cos(rad(b[0])) * Math.cos(rad(b[1] - a[1]));
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+async function post(url, body) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+const ARROWS = {
+  TURN_LEFT: "←", TURN_SHARP_LEFT: "↙", TURN_SLIGHT_LEFT: "↖", UTURN_LEFT: "↶", FORK_LEFT: "↖",
+  RAMP_LEFT: "↖", TURN_RIGHT: "→", TURN_SHARP_RIGHT: "↘", TURN_SLIGHT_RIGHT: "↗", UTURN_RIGHT: "↷",
+  FORK_RIGHT: "↗", RAMP_RIGHT: "↗", ROUNDABOUT_LEFT: "⟲", ROUNDABOUT_RIGHT: "⟳",
+  STRAIGHT: "↑", NAME_CHANGE: "↑", MERGE: "↑", DEPART: "↑", FERRY: "⛴",
+};
+
+function newSession() {
+  return crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
+}
+
+function AddressField({ id, value, onValue, pickedRef, required, placeholder, className }) {
+  const [items, setItems] = useState([]);
+  const [note, setNote] = useState(null);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const session = useRef(null);
+  const seq = useRef(0);
+  const timer = useRef(null);
+  const inputRef = useRef(null);
+
+  function close() {
+    setOpen(false);
+    setActive(-1);
+  }
+
+  async function fillZip(it, shown) {
+    try {
+      const p = await post("/api/place", { place_id: it.place_id });
+      if (inputRef.current?.value !== shown) return;
+      const first = p.address.split(",")[0].toLowerCase();
+      const sameName = first === it.label.toLowerCase() || /^\d/.test(it.label);
+      onValue(sameName ? p.address : `${it.label}, ${p.address}`);
+      pickedRef.current = { lat: p.lat, lon: p.lon, label: it.label };
+    } catch { /* keep the place ID; /api/plan can still resolve it */ }
+  }
+
+  function pick(i, list) {
+    const it = list[i];
+    const shown = it.detail ? `${it.label}, ${it.detail}` : it.label;
+    onValue(shown);
+    pickedRef.current = it.place_id ? { place_id: it.place_id } : { lat: it.lat, lon: it.lon, label: it.label };
+    session.current = null;
+    close();
+    inputRef.current?.dispatchEvent(new CustomEvent("place-picked"));
+    if (it.place_id) fillZip(it, shown);
+  }
+
+  async function lookup(q) {
+    const mine = ++seq.current;
+    session.current ||= newSession();
+    try {
+      const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}&session=${session.current}`);
+      const data = await res.json();
+      if (mine !== seq.current || document.activeElement !== inputRef.current) return;
+      if (!res.ok) {
+        setItems([]);
+        setNote(data.error);
+        setOpen(true);
+        return;
+      }
+      setItems(data);
+      setNote(data.length ? null : "No matches in New York City");
+      setOpen(true);
+      setActive(-1);
+    } catch {
+      if (mine === seq.current) {
+        setItems([]);
+        setNote("Suggestions unavailable right now");
+        setOpen(true);
+      }
+    }
+  }
+
+  function onInput(e) {
+    pickedRef.current = null;
+    onValue(e.target.value);
+    clearTimeout(timer.current);
+    const q = e.target.value.trim();
+    if (q.length < 3) {
+      seq.current += 1;
+      setItems([]);
+      close();
+      return;
+    }
+    timer.current = setTimeout(() => lookup(q), 250);
+  }
+
+  function onKeyDown(e) {
+    if (!open || !items.length) return;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((i) => (i + 1) % items.length);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((i) => (i - 1 + items.length) % items.length);
+    } else if (e.key === "Enter" && active >= 0) {
+      e.preventDefault();
+      pick(active, items);
+    } else if (e.key === "Escape") close();
+  }
+
+  const shown = open && (items.length || note);
+
+  return (
+    <span className="ac">
+      <input
+        id={id}
+        ref={inputRef}
+        type="text"
+        placeholder={placeholder}
+        maxLength={200}
+        required={required}
+        autoComplete="off"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={shown ? "true" : "false"}
+        aria-controls={`${id}-list`}
+        aria-activedescendant={active >= 0 ? `${id}-list-${active}` : undefined}
+        className={className}
+        value={value}
+        onChange={onInput}
+        onKeyDown={onKeyDown}
+        onBlur={close}
+      />
+      <ul className="ac-list" id={`${id}-list`} role="listbox" hidden={!shown}>
+        {items.map((it, i) => (
+          <li
+            key={`${it.place_id || it.label}-${i}`}
+            id={`${id}-list-${i}`}
+            role="option"
+            aria-selected={i === active}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              pick(i, items);
+            }}
+          >
+            <span className="main">{it.label}</span>
+            <span className="sub">{it.detail || ""}</span>
+          </li>
+        ))}
+        {note ? <li className="note">{note}</li> : null}
+      </ul>
+    </span>
+  );
+}
+
+function prepLeg(leg, endLabel) {
+  const pts = leg.path;
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + meters(pts[i - 1], pts[i]));
+  const total = Math.max(cum[cum.length - 1], 1);
+  const stepSum = leg.steps.reduce((sum, t) => sum + t.meters, 0) || total;
+  let acc = 0;
+  const turns = leg.steps.map((t) => {
+    const at = (acc * total) / stepSum;
+    acc += t.meters;
+    return { ...t, at };
+  });
+  return { ...leg, pts, cum, total, turns, seconds: Math.max(leg.minutes * 60, 30), endLabel };
+}
+
+function pointAt(leg, d) {
+  const { pts, cum } = leg;
+  if (d <= 0) return { pos: pts[0], heading: bearing(pts[0], pts[1] || pts[0]) };
+  for (let i = 1; i < pts.length; i++) {
+    if (cum[i] >= d) {
+      const f = (d - cum[i - 1]) / Math.max(cum[i] - cum[i - 1], 1e-9);
+      const a = pts[i - 1];
+      const b = pts[i];
+      return { pos: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], heading: bearing(a, b) };
+    }
+  }
+  const n = pts.length;
+  return { pos: pts[n - 1], heading: bearing(pts[Math.max(n - 2, 0)], pts[n - 1]) };
+}
+
+function dotsFor(p, endDock, origin) {
+  const dots = [];
+  if (origin) dots.push([origin, "#111", "Start"]);
+  if (p.start_dock) dots.push([p.start_dock, "#067647", `Pick up: ${p.start_dock.name}`]);
+  dots.push([endDock, "#1d4ed8", `Drop off: ${endDock.name}`]);
+  dots.push([p.destination, "#b42318", "Destination"]);
+  return dots;
+}
+
+function gmapsHref(a, b) {
+  return `https://www.google.com/maps/dir/?api=1&travelmode=bicycling&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}`;
+}
+
+function Step({ text, detail, turns }) {
+  return (
+    <li>
+      {text}
+      {detail ? <div className="detail">{detail}</div> : null}
+      {turns && turns.length ? (
+        <details open={text.startsWith("Bike")}>
+          <summary>{turns.length} turns</summary>
+          <ol className="turns">
+            {turns.map((t, i) => (
+              <li key={i}>
+                {t.text} <span className="dist">{distance(t.meters)}</span>
+              </li>
+            ))}
+          </ol>
+        </details>
+      ) : null}
+    </li>
+  );
+}
+
+export default function App() {
+  const [liveStatus, setLiveStatus] = useState("");
+  const [origin, setOrigin] = useState("");
+  const [destination, setDestination] = useState("");
+  const [located, setLocated] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [plan, setPlan] = useState(null);
+  const [navigating, setNavigating] = useState(false);
+  const [arrived, setArrived] = useState(false);
+  const [banner, setBanner] = useState(null);
+  const [log, setLog] = useState([]);
+  const [speed, setSpeed] = useState("30");
+  const [link, setLink] = useState("#");
+
+  const here = useRef(null);
+  const originPicked = useRef(null);
+  const destPicked = useRef(null);
+  const trip = useRef(null);
+  const nav = useRef(null);
+  const speedRef = useRef(speed);
+  const mapEl = useRef(null);
+  const navEl = useRef(null);
+  speedRef.current = speed;
+
+  useEffect(() => {
+    let stop = false;
+    async function refreshLive() {
+      try {
+        const d = await (await fetch("/api/live")).json();
+        if (!stop) {
+          setLiveStatus(d.with_status
+            ? `Live Citi Bike data · updated ${d.age_seconds}s ago`
+            : "Loading live Citi Bike data…");
+        }
+      } catch {
+        if (!stop) setLiveStatus("Live Citi Bike data unavailable right now.");
+      }
+    }
+    refreshLive();
+    const id = setInterval(refreshLive, 10000);
+    return () => {
+      stop = true;
+      clearInterval(id);
+    };
+  }, []);
+
+  function logLine(text, cls) {
+    setLog((lines) => [{ text, cls }, ...lines]);
+  }
+
+  function showPlan(p, end = p.end_dock) {
+    setLink(gmapsHref(p.start_dock, end));
+    drawRoute(mapEl.current, dotsFor(p, end, p.origin), p.route);
+  }
+
+  useEffect(() => {
+    if (plan) showPlan(plan, trip.current?.end || plan.end_dock);
+    // Draw once when a plan arrives. Later redraws go through the nav helpers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plan]);
+
+  function locate() {
+    setOrigin("Finding you…");
+    setLocated(false);
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        here.current = { lat: p.coords.latitude, lon: p.coords.longitude };
+        originPicked.current = null;
+        setOrigin("Current location");
+        setLocated(true);
+      },
+      (err) => {
+        setOrigin("");
+        window.alert(`Could not get your location: ${err.message}`);
+      },
+    );
+  }
+
+  function stopNav() {
+    if (nav.current) clearInterval(nav.current.timer);
+    nav.current = null;
+    removeTracker();
+    setNavigating(false);
+    setArrived(false);
+    setBanner(null);
+    if (trip.current) {
+      drawRoute(
+        mapEl.current,
+        dotsFor(trip.current.plan, trip.current.end, trip.current.plan.origin),
+        trip.current.plan.route,
+      );
+    }
+  }
+
+  async function onSubmit(event) {
+    event.preventDefault();
+    stopNav();
+    setError("");
+    const start = here.current || originPicked.current || (origin.trim() && { address: origin.trim() });
+    if (!start) {
+      setError("Enter where you're starting from, or use your location.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const p = await post("/api/plan", {
+        origin: start,
+        destination: destPicked.current || { address: destination.trim() },
+      });
+      trip.current = {
+        plan: p,
+        end: p.end_dock,
+        destination: { lat: p.destination.lat, lon: p.destination.lon },
+      };
+      setPlan(p);
+    } catch (err) {
+      setPlan(null);
+      trip.current = null;
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function redrawNav() {
+    const n = nav.current;
+    const t = trip.current;
+    const legs = n.legs.map((l, k) => ({ ...l, done: k < n.i || l.done }));
+    drawRoute(
+      mapEl.current,
+      dotsFor(
+        { ...t.plan, start_dock: n.i === 0 ? t.plan.start_dock : null },
+        t.end,
+        n.origin,
+      ),
+      legs,
+      { fit: false },
+    );
+  }
+
+  function finishNav(leg) {
+    clearInterval(nav.current.timer);
+    nav.current.timer = null;
+    moveTracker(leg.pts[leg.pts.length - 1], 0, true);
+    setArrived(true);
+    setBanner({
+      reroute: false,
+      arrow: "🏁",
+      dist: "Arrived",
+      text: leg.endLabel,
+      then: "",
+      eta: "",
+      left: "",
+      leg: "",
+    });
+  }
+
+  function applyReroute(r) {
+    const n = nav.current;
+    const dock = r.new_end_dock;
+    trip.current.end = dock;
+    const doneLegs = n.legs.slice(0, n.i).map((l) => ({ ...l, done: true }));
+    n.legs = [
+      ...doneLegs,
+      prepLeg(r.route[0], `Dock your bike at ${dock.name}`),
+      prepLeg(r.route[1], `You've arrived at ${trip.current.plan.destination.label || "your destination"}`),
+    ];
+    n.d = 0;
+    n.rerouteUntil = performance.now() + 3500;
+    setBanner((b) => ({
+      ...(b || {}),
+      reroute: true,
+      arrow: "⟳",
+      dist: "Rerouting",
+      text: `${r.reason} New dock: ${dock.name} (${dock.docks} open).`,
+      then: "",
+    }));
+    logLine(`Rerouted: ${r.reason} Now heading to ${dock.name}.`, "reroute");
+    redrawNav();
+    setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, dock));
+  }
+
+  async function checkDock() {
+    const n = nav.current;
+    n.checking = true;
+    n.lastCheck = performance.now();
+    const pretend = n.pretendFull;
+    n.pretendFull = false;
+    try {
+      const r = await post("/api/reroute", {
+        position: { lat: n.pos[0], lon: n.pos[1] },
+        station_id: trip.current.end.station_id,
+        destination: trip.current.destination,
+        pretend_full: pretend,
+      });
+      if (!nav.current) return;
+      if (r.reroute) applyReroute(r);
+      else logLine(`Checked ${trip.current.end.name}: ${r.docks_now} open docks. ${r.warning || "Keep going."}`);
+    } catch (err) {
+      if (nav.current) logLine(`Dock check failed: ${err.message}`);
+    } finally {
+      if (nav.current) nav.current.checking = false;
+    }
+  }
+
+  function navTick() {
+    const n = nav.current;
+    if (!n || !n.timer) return;
+    const now = performance.now();
+    const dt = (now - n.last) / 1000;
+    n.last = now;
+    const spd = Number(speedRef.current);
+    let leg = n.legs[n.i];
+    n.d += (leg.total / leg.seconds) * dt * spd;
+
+    if (n.d >= leg.total) {
+      logLine(`${leg.endLabel}.`);
+      if (n.i === n.legs.length - 1) {
+        finishNav(leg);
+        return;
+      }
+      n.i += 1;
+      n.d = 0;
+      leg = n.legs[n.i];
+      redrawNav();
+    }
+
+    const { pos, heading } = pointAt(leg, n.d);
+    moveTracker(pos, heading, true);
+    n.pos = pos;
+
+    const next = leg.turns.find((t) => t.at > n.d + 3 && t.maneuver !== "DEPART");
+    const ahead = next ? next.at - n.d : leg.total - n.d;
+    const after = next ? leg.turns[leg.turns.indexOf(next) + 1] : null;
+    let secondsLeft = (1 - n.d / leg.total) * leg.seconds;
+    for (let k = n.i + 1; k < n.legs.length; k++) secondsLeft += n.legs[k].seconds;
+    const legName = leg.mode === "BICYCLE" ? "🚲 Biking" : "🚶 Walking";
+
+    setBanner((b) => {
+      const base = {
+        reroute: false,
+        arrow: next ? (ARROWS[next.maneuver] || "↑") : (n.i === n.legs.length - 1 ? "🏁" : "📍"),
+        dist: ahead < 15 ? "Now" : `In ${distance(ahead)}`,
+        text: next ? next.text : leg.endLabel,
+        then: next && ahead < 250 ? (after ? `Then: ${after.text}` : `Then: ${leg.endLabel}`) : "",
+        eta: `Arrive ${clock(secondsLeft / 60)}`,
+        left: `· ${mins(secondsLeft / 60)} left`,
+        leg: legName,
+      };
+      if (now <= n.rerouteUntil && b?.reroute) {
+        return { ...base, reroute: true, arrow: b.arrow, dist: b.dist, text: b.text, then: "" };
+      }
+      return base;
+    });
+
+    if (leg.mode === "BICYCLE" && !n.checking && (now - n.lastCheck > 15000 || n.pretendFull)) checkDock();
+  }
+
+  function startNav() {
+    const t = trip.current;
+    if (!t) return;
+    const p = t.plan;
+    nav.current = {
+      legs: [
+        prepLeg(p.route[0], `Pick up a bike at ${p.start_dock.name}`),
+        prepLeg(p.route[1], `Dock your bike at ${p.end_dock.name}`),
+        prepLeg(p.route[2], `You've arrived at ${p.destination.label || "your destination"}`),
+      ],
+      i: 0,
+      d: 0,
+      last: performance.now(),
+      lastCheck: 0,
+      checking: false,
+      pretendFull: false,
+      rerouteUntil: 0,
+      origin: p.origin,
+    };
+    setLog([]);
+    setNavigating(true);
+    setArrived(false);
+    logLine("Navigation started.");
+    nav.current.timer = setInterval(navTick, 100);
+    navTick();
+    navEl.current?.scrollIntoView({ behavior: "smooth" });
+  }
+
+  const end = trip.current?.end || plan?.end_dock;
+  const destName = plan?.destination.label || "your destination";
+  const route = plan?.route || [];
+
+  return (
+    <>
+      <h1>Tandem</h1>
+      <section id="live-planner">
+        <h2>Where to?</h2>
+        <form id="plan" onSubmit={onSubmit}>
+          <label htmlFor="o-addr">
+            Starting from
+            <span className="row">
+              <AddressField
+                id="o-addr"
+                value={origin}
+                onValue={(v) => {
+                  setOrigin(v);
+                  if (v !== "Current location") {
+                    here.current = null;
+                    setLocated(false);
+                  }
+                }}
+                pickedRef={originPicked}
+                placeholder="Your address"
+                className={located ? "located" : undefined}
+              />
+              <button type="button" id="o-locate" onClick={locate}>Use my location</button>
+            </span>
+          </label>
+          <label htmlFor="d-addr">
+            Destination
+            <AddressField
+              id="d-addr"
+              value={destination}
+              onValue={setDestination}
+              pickedRef={destPicked}
+              placeholder="Where are you going?"
+              required
+            />
+          </label>
+          <button type="submit" id="go" className="primary" disabled={busy}>
+            {busy ? "Finding your route…" : "Get route"}
+          </button>
+        </form>
+        <p id="live-status" className="muted">{liveStatus}</p>
+
+        {plan ? (
+          <div id="plan-result">
+            {plan.at_risk ? (
+              <p id="alert">Heads up: every dock near your destination may be full when you arrive.</p>
+            ) : null}
+            <div id="overview" hidden={navigating}>
+              <p id="eta">Arrive around {clock(plan.total_minutes)}</p>
+              <p id="eta-sub" className="muted">{mins(plan.total_minutes)} total · walk, bike, walk</p>
+              <ol id="steps">
+                <Step
+                  text={`Walk ${mins(plan.start_dock.walk_minutes)} to ${plan.start_dock.name}`}
+                  detail={`${plan.start_dock.bikes} bikes available${plan.start_dock.ebikes ? ` (${plan.start_dock.ebikes} electric)` : ""}`}
+                  turns={route[0]?.steps}
+                />
+                <Step
+                  text={`Bike ${mins(end.bike_minutes)} to ${end.name}`}
+                  detail={`About ${Math.round(end.predicted_docks_on_arrival)} open docks expected when you get there`}
+                  turns={route[1]?.steps}
+                />
+                <Step
+                  text={`Walk ${mins(end.walk_minutes)} to ${destName}`}
+                  turns={route[2]?.steps}
+                />
+              </ol>
+            </div>
+
+            <div id="nav" ref={navEl} className={banner?.reroute ? "reroute" : ""} hidden={!navigating || !banner}>
+              <div id="nav-main">
+                <div id="nav-arrow">{banner?.arrow}</div>
+                <div>
+                  <div id="nav-dist">{banner?.dist}</div>
+                  <div id="nav-text">{banner?.text}</div>
+                </div>
+              </div>
+              <div id="nav-then" hidden={!banner?.then}>{banner?.then}</div>
+              <div id="nav-foot">
+                <span id="nav-leg">{banner?.leg}</span>
+                <span>
+                  <strong id="nav-eta">{banner?.eta}</strong> <span id="nav-left" className="muted">{banner?.left}</span>
+                </span>
+              </div>
+            </div>
+
+            <div id="map" ref={mapEl} />
+            <p id="beta" className="muted" hidden={!route.some((leg) => leg.steps?.length)}>
+              Walking and bike directions are in beta. Watch for missing sidewalks or bike lanes.
+            </p>
+
+            <div className="row" id="nav-controls">
+              <button type="button" id="start-nav" className="primary" hidden={navigating} onClick={startNav}>
+                Start navigation (simulated)
+              </button>
+              <label className="row speed">
+                Speed
+                <select id="speed" value={speed} onChange={(e) => setSpeed(e.target.value)}>
+                  <option value="10">10×</option>
+                  <option value="30">30×</option>
+                  <option value="60">60×</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                id="fill-dock"
+                hidden={!navigating || arrived}
+                onClick={() => {
+                  const n = nav.current;
+                  if (!n) return;
+                  if (n.legs[n.i].mode !== "BICYCLE") {
+                    logLine("You can test a full dock once you're on the bike.");
+                    return;
+                  }
+                  n.pretendFull = true;
+                }}
+              >
+                Pretend my dock filled up
+              </button>
+              <button type="button" id="stop-nav" hidden={!navigating} onClick={stopNav}>End</button>
+            </div>
+            <ol id="nav-log" className="muted">
+              {log.map((line, i) => (
+                <li key={i} className={line.cls || undefined}>{line.text}</li>
+              ))}
+            </ol>
+            <p><a id="gmaps" href={link} target="_blank" rel="noopener">Open the bike ride in Google Maps</a></p>
+          </div>
+        ) : null}
+        <p id="plan-error" hidden={!error}>{error}</p>
+      </section>
+    </>
+  );
+}

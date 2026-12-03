@@ -1,6 +1,6 @@
 """Tandem: Flask backend for the one-page app.
 
-Serves the page, a small sample from the stations table, and /api/check, which
+Serves the built React page, a small sample from the stations table, and /api/check, which
 applies model v1 (app/model.py) to the rider's destination dock.
 
 Live routes (/api/live, /api/plan, /api/reroute) use the in-memory Citi Bike feed
@@ -22,14 +22,23 @@ from app.model import MINUTES_AHEAD, decide, minutes_after_4pm, predict_docks
 from app.planner import check_reroute, plan_trip
 from app.routing import geocode, geocode_place_id, get_router, google_key, meters_between, suggest
 
-STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+ROOT = Path(__file__).resolve().parent.parent
+DIST_DIR = ROOT / "frontend" / "dist"
+# The Vite dev server serves the page in development. This is the production build,
+# or the source index.html when the build is not present (tests, first clone).
+PAGE_DIR = DIST_DIR if (DIST_DIR / "index.html").is_file() else ROOT / "frontend"
 
-app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="/static")
+app = Flask(__name__)
 
 
 @app.get("/")
 def index():
-    return send_from_directory(STATIC_DIR, "index.html")
+    return send_from_directory(PAGE_DIR, "index.html")
+
+
+@app.get("/assets/<path:name>")
+def frontend_assets(name):
+    return send_from_directory(DIST_DIR / "assets", name)
 
 
 @app.get("/api/health")

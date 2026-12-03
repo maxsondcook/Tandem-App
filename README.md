@@ -1,6 +1,6 @@
 # Tandem — app
 
-A Python/Flask backend and a single HTML/JavaScript page, deployed on Railway with the team's
+A Python/Flask backend and a React page, deployed on Railway with the team's
 Railway Postgres. The page shows a 3-row sample from the `stations` table, and asks the rider for
 their location and destination dock. Submitting runs model v1 on that dock and answers
 **"Pick a new dock"** if it predicts fewer than 3 free docks in 30 minutes, otherwise **"Head there"**.
@@ -10,14 +10,14 @@ The app holds only the fitted model and the decision rule. Fitting and evaluatio
 
 ```
 app.py                  run locally with: python app.py
-app/main.py             Flask routes; serves static/index.html
+app/main.py             Flask routes; serves frontend/dist in production
 app/model.py            model v1 prediction + decision rule (applies app/model_v1.json)
 app/model_v1.json       fitted coefficients, copied from tandem-model
 app/db.py               Postgres access (reads DATABASE_URL)
 app/live.py             live Citi Bike feed, polled in the background and kept in memory
 app/planner.py          picks the start + end dock for a trip; decides when to reroute
 app/routing.py          walking/biking times (Google Routes, or straight-line estimates), geocoding + address suggestions
-static/index.html       the page (HTML + inline JS, no build step)
+frontend/               React + Vite page (npm run dev). The production build is frontend/dist
 db/schema.sql           schema
 scripts/load_sample.py  creates the schema + loads data/citibike_rush_hour_sample.csv if empty
 tests/                  pytest tests for the routes and the model (no database needed)
@@ -98,14 +98,23 @@ similar docks.
 
 ## Run locally
 
+Two terminals.
+
 ```bash
+# terminal 1 — backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env   # paste the Postgres *public* URL from Railway → Postgres → Connect
 set -a; source .env; set +a; python3 -m app.main
 ```
 
-Open http://localhost:8000. Under **Where to?**, type a starting address (or press *Use my location*)
+```bash
+# terminal 2 — page
+cd frontend && npm install && npm run dev
+```
+
+Open the Vite address (http://localhost:5173). Vite sends `/api` to the Flask app on port 8000.
+Under **Where to?**, type a starting address (or press *Use my location*)
 and a destination; you get an arrival time, walk / bike / walk directions and the route on a map.
 Riders never see coordinates. This works without the database or a Google key: without a key,
 addresses are looked up with OpenStreetMap (Nominatim, 1 request/second), times are straight-line

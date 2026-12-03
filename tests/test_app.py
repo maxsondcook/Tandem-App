@@ -12,7 +12,7 @@ def client():
 def test_index_serves_the_page(client):
     res = client.get("/")
     assert res.status_code == 200
-    assert b"<h1>Tandem</h1>" in res.data
+    assert b'id="root"' in res.data
 
 
 def test_sample_returns_three_rows_from_stations(client, monkeypatch):

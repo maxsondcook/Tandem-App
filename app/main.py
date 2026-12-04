@@ -19,7 +19,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from app import budget, db
 from app.live import feed
 from app.model import MINUTES_AHEAD, decide, minutes_after_4pm, predict_docks
-from app.planner import check_reroute, plan_trip
+from app.planner import check_reroute, end_route, plan_trip
 from app.routing import geocode, geocode_place_id, get_router, google_key, meters_between, suggest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -322,6 +322,24 @@ def plan():
     result["origin"] = {"lat": origin[0], "lon": origin[1], "label": origin_label}
     result["destination"] = {"lat": destination[0], "lon": destination[1], "label": dest_label}
     return jsonify(result)
+
+
+@app.post("/api/end-route")
+def chosen_end_route():
+    """The rider picked another drop-off dock: {start:{lat,lon}, station_id, destination:{lat,lon}}
+    -> bike and walk legs to it."""
+    if _rate_limited():
+        return jsonify(error="Too many requests; wait a minute."), 429
+    body = request.get_json(silent=True) or {}
+    try:
+        start, destination = _point(body.get("start")), _point(body.get("destination"))
+        station_id = str(body["station_id"])
+    except (KeyError, TypeError, ValueError) as exc:
+        return jsonify(error=f"Send start, destination and station_id ({exc})."), 400
+    if (busy := _feed_ready()):
+        return busy
+    result = end_route(feed, get_router(), start, station_id, destination)
+    return jsonify(result), 404 if "error" in result else 200
 
 
 @app.post("/api/reroute")

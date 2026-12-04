@@ -233,3 +233,17 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
              **router.leg((new.station.lat, new.station.lon), destination, "WALK")},
         ],
     }
+
+
+def end_route(feed: LiveFeed, router, start: Point, station_id: str, destination: Point) -> dict:
+    """Bike and walk legs when the rider picks a different drop-off dock from the plan's list."""
+    dock = feed.stations.get(station_id)
+    if dock is None or station_id not in feed.status:
+        return {"error": "That dock isn't reporting right now."}
+    pt = (dock.lat, dock.lon)
+    bike = router.minutes([start], [pt], "BICYCLE")[0][0]
+    walk = router.minutes([pt], [destination], "WALK")[0][0]
+    return {"route": [
+        {"mode": "BICYCLE", "minutes": round(bike, 1), **router.leg(start, pt, "BICYCLE")},
+        {"mode": "WALK", "minutes": round(walk, 1), **router.leg(pt, destination, "WALK")},
+    ]}

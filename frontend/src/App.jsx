@@ -239,11 +239,12 @@ function gmapsHref(a, b) {
   return `https://www.google.com/maps/dir/?api=1&travelmode=bicycling&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}`;
 }
 
-function Step({ text, detail, turns }) {
+function Step({ text, detail, turns, children }) {
   return (
     <li>
       {text}
       {detail ? <div className="detail">{detail}</div> : null}
+      {children}
       {turns && turns.length ? (
         <details open={text.startsWith("Bike")}>
           <summary>{turns.length} turns</summary>
@@ -257,6 +258,43 @@ function Step({ text, detail, turns }) {
         </details>
       ) : null}
     </li>
+  );
+}
+
+const chanceClass = (pct) => (pct >= 70 ? "good" : pct >= 40 ? "fair" : "poor");
+
+// The drop-off docks the planner rated, best expected time first; the suggested one is pre-selected.
+function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPick }) {
+  return (
+    <div id="dock-picker" role="radiogroup" aria-label="Choose your drop-off dock">
+      {docks.map((d) => {
+        const chosen = d.station_id === chosenId;
+        return (
+          <button
+            type="button"
+            key={d.station_id}
+            role="radio"
+            aria-checked={chosen}
+            className={`dock${chosen ? " chosen" : ""}`}
+            onClick={() => onPick(d)}
+          >
+            <span className="dock-main">
+              <span className="dock-name">
+                {d.name}
+                {d.station_id === suggestedId ? <span className="badge">Suggested</span> : null}
+              </span>
+              <span className="dock-sub">
+                {loadingId === d.station_id
+                  ? "Loading route…"
+                  : `Arrive ${clock(walkToStart + d.bike_minutes + d.walk_minutes)} · ${mins(d.walk_minutes)} walk · ${d.docks_range[0]}–${d.docks_range[1]} open`}
+              </span>
+            </span>
+            <span className={`dock-pct ${chanceClass(d.chance_open)}`}>{d.chance_label}</span>
+          </button>
+        );
+      })}
+      <p className="dock-note">% chance of room when you get there. Arrival times assume the dock has room.</p>
+    </div>
   );
 }
 
@@ -277,6 +315,7 @@ export default function App() {
   const [speechOk, setSpeechOk] = useState(speechRecognitionSupported);
   const [listening, setListening] = useState(null);
   const [spoken, setSpoken] = useState({ origin: 0, destination: 0 });
+  const [loadingDock, setLoadingDock] = useState(null);
 
   const here = useRef(null);
   const originPicked = useRef(null);
@@ -440,9 +479,11 @@ export default function App() {
         destination: destPicked.current || { address: destination.trim() },
       });
       trip.current = {
+        base: p,
         plan: p,
         end: p.end_dock,
         destination: { lat: p.destination.lat, lon: p.destination.lon },
+        routes: { [p.end_dock.station_id]: p.route.slice(1) },
       };
       setPlan(p);
     } catch (err) {
@@ -452,6 +493,42 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  // The rider picked another drop-off dock: fetch its bike and walk legs (once), then show that plan.
+  async function pickEnd(dock) {
+    const t = trip.current;
+    if (!t || navigating || dock.station_id === t.end.station_id || loadingDock) return;
+    const base = t.base;
+    let legs = t.routes[dock.station_id];
+    if (!legs) {
+      setLoadingDock(dock.station_id);
+      try {
+        const r = await post("/api/end-route", {
+          start: { lat: base.start_dock.lat, lon: base.start_dock.lon },
+          station_id: dock.station_id,
+          destination: t.destination,
+        });
+        legs = r.route.map((leg, k) => ({ ...leg, minutes: k ? dock.walk_minutes : dock.bike_minutes }));
+        t.routes[dock.station_id] = legs;
+      } catch (err) {
+        setError(`Couldn't load the route to ${dock.name}: ${err.message}`);
+        return;
+      } finally {
+        setLoadingDock(null);
+      }
+    }
+    if (trip.current !== t) return;
+    const view = {
+      ...base,
+      end_dock: dock,
+      route: [base.route[0], ...legs],
+      total_minutes: base.start_dock.walk_minutes + dock.bike_minutes + dock.walk_minutes,
+    };
+    t.plan = view;
+    t.end = dock;
+    setError("");
+    setPlan(view);
   }
 
   function redrawNav() {
@@ -617,6 +694,10 @@ export default function App() {
   }
 
   const end = trip.current?.end || plan?.end_dock;
+  const base = trip.current?.base || plan;
+  const endDocks = base
+    ? [base.end_dock, ...(base.other_end_docks || [])].sort((a, b) => a.expected_minutes - b.expected_minutes)
+    : [];
   const destName = plan?.destination.label || "your destination";
   const route = plan?.route || [];
 
@@ -691,11 +772,16 @@ export default function App() {
                   detail={`${plan.start_dock.bikes} bikes available${plan.start_dock.ebikes ? ` (${plan.start_dock.ebikes} electric)` : ""}`}
                   turns={route[0]?.steps}
                 />
-                <Step
-                  text={`Bike ${mins(end.bike_minutes)} to ${end.name}`}
-                  detail={`${end.chance_label} chance of room when you get there · about ${Math.round(end.predicted_docks_on_arrival)} open (${end.docks_range[0]}–${end.docks_range[1]})${end.backup ? ` · backup: ${end.backup.name}` : ""}`}
-                  turns={route[1]?.steps}
-                />
+                <Step text={`Bike ${mins(end.bike_minutes)} to ${end.name}`} turns={route[1]?.steps}>
+                  <DockPicker
+                    docks={endDocks}
+                    suggestedId={base.end_dock.station_id}
+                    chosenId={end.station_id}
+                    walkToStart={base.start_dock.walk_minutes}
+                    loadingId={loadingDock}
+                    onPick={pickEnd}
+                  />
+                </Step>
                 <Step
                   text={`Walk ${mins(end.walk_minutes)} to ${destName}`}
                   turns={route[2]?.steps}

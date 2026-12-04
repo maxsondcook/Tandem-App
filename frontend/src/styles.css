@@ -19,6 +19,21 @@ button:disabled { opacity: 0.5; cursor: default; }
 #steps .turns { margin: 0.3rem 0 0; padding-left: 1.1rem; font-size: 0.9rem; color: #333; display: grid; gap: 0.15rem; }
 #steps .turns .dist { color: #888; }
 #steps details summary { cursor: pointer; color: #1d4ed8; font-size: 0.9rem; }
+#dock-picker { display: grid; gap: 0.4rem; margin: 0.5rem 0 0.4rem; }
+#dock-picker .dock { display: flex; align-items: center; gap: 0.8rem; width: 100%; text-align: left;
+                     padding: 0.6rem 0.8rem; border: 1px solid #ddd; border-radius: 10px; background: #fff; }
+#dock-picker .dock:hover { border-color: #93b4f5; }
+#dock-picker .dock.chosen { border: 2px solid #1d4ed8; padding: calc(0.6rem - 1px) calc(0.8rem - 1px); background: #f5f8ff; }
+#dock-picker .dock-main { flex: 1; display: grid; gap: 0.15rem; min-width: 0; }
+#dock-picker .dock-name { font-weight: 600; font-size: 0.95rem; }
+#dock-picker .dock-sub { color: #666; font-size: 0.85rem; }
+#dock-picker .badge { margin-left: 0.4rem; padding: 0.1rem 0.45rem; border-radius: 6px; background: #e0e9ff;
+                      color: #1d4ed8; font-size: 0.75rem; font-weight: 600; vertical-align: 1px; }
+#dock-picker .dock-pct { font-size: 1.15rem; font-weight: 700; }
+#dock-picker .dock-pct.good { color: #067647; }
+#dock-picker .dock-pct.fair { color: #b54708; }
+#dock-picker .dock-pct.poor { color: #b42318; }
+#dock-picker .dock-note { margin: 0; color: #888; font-size: 0.8rem; }
 #map { height: 380px; border-radius: 10px; margin: 0.6rem 0; }
 #alert { padding: 0.7rem 0.9rem; border-radius: 8px; background: #fef3f2; color: #b42318; font-weight: 600; }
 #beta { font-size: 0.8rem; }

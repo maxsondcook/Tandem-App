@@ -289,3 +289,27 @@ def test_reroute_pretend_full_forces_a_new_dock():
     f = make_feed(E1=(5, 12), E2=(5, 12))
     r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, pretend_full=True)
     assert r["reroute"] is True and r["new_end_dock"]["station_id"] == "E2"
+
+
+def test_end_route_gives_bike_and_walk_legs_to_a_chosen_dock():
+    from app.planner import end_route
+    f = make_feed(S1=(3, 5), E1=(5, 12), E2=(5, 12))
+    r = end_route(f, StraightLineRouter(), (40.7300, -73.9950), "E2", DEST)
+    assert [leg["mode"] for leg in r["route"]] == ["BICYCLE", "WALK"]
+    assert r["route"][0]["path"][-1] == (40.7450, -73.9940)
+    assert all(leg["minutes"] > 0 for leg in r["route"])
+
+
+def test_end_route_rejects_unknown_docks():
+    from app.planner import end_route
+    f = make_feed(E1=(5, 12))
+    assert "error" in end_route(f, StraightLineRouter(), ORIGIN, "nope", DEST)
+
+
+def test_end_route_endpoint(client):
+    body = {"start": {"lat": 40.7300, "lon": -73.9950}, "station_id": "E2",
+            "destination": {"lat": DEST[0], "lon": DEST[1]}}
+    res = client.post("/api/end-route", json=body)
+    assert res.status_code == 200 and len(res.get_json()["route"]) == 2
+    assert client.post("/api/end-route", json={**body, "station_id": "nope"}).status_code == 404
+    assert client.post("/api/end-route", json={"station_id": "E2"}).status_code == 400

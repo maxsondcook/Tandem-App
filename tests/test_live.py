@@ -55,49 +55,94 @@ def test_docks_change_over_15_minutes():
     assert make_feed(E1=(5, 10)).docks_change("E1") == 0   # not running long enough yet
 
 
-def test_plan_picks_nearest_start_with_bikes_and_closest_safe_end():
+def fixed(**chance):
+    """A chance function for tests: fixed % per station (default 1.0), no model."""
+    from app.model_v5 import Estimate
+
+    def fn(feed, stations, minutes, now):
+        return [Estimate(chance.get(s.station_id, 1.0), 5.0, 3.0, 8.0) for s in stations]
+    return fn
+
+
+def test_expected_times_matches_the_users_example():
+    # A: 10 min, sure. B: 9 min, 30%. Riding B -> A takes 2 min.
+    from app.planner import expected_times
+    exp, backup = expected_times([8.0, 7.0], [2.0, 2.0], [[0, 2.0], [2.0, 0]], [1.0, 0.3])
+    assert exp[0] == 10.0 and exp[1] == pytest.approx(9 + 0.7 * 2) and backup == [1, 0]
+
+
+def test_plan_picks_nearest_start_with_bikes_and_fastest_sure_end():
     f = make_feed(S1=(3, 5), S2=(3, 5), E1=(5, 12), E2=(5, 12))
-    plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW)
+    plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW, chance_fn=fixed())
     assert plan["start_dock"]["station_id"] == "S1"
     assert plan["end_dock"]["station_id"] == "E1"
+    assert plan["end_dock"]["chance_open"] == 100 and plan["end_dock"]["chance_label"] == "100%"
+    assert plan["end_dock"]["backup"]["station_id"] == "E2"
     assert plan["at_risk"] is False
-    assert plan["total_minutes"] > 0
+    assert plan["total_minutes"] > 0 and plan["expected_minutes"] == pytest.approx(plan["total_minutes"], abs=0.1)
 
 
 def test_plan_skips_start_dock_without_bikes():
     f = make_feed(S1=(0, 20), S2=(3, 5), E1=(5, 12))
-    assert plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW)["start_dock"]["station_id"] == "S2"
+    plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW, chance_fn=fixed())
+    assert plan["start_dock"]["station_id"] == "S2"
 
 
-def test_plan_avoids_end_dock_predicted_to_fill():
-    f = make_feed(S1=(3, 5), E1=(5, 10), E2=(5, 12))
-    f.apply_status(status(S1=(3, 5), E1=(18, 2), E2=(5, 12)), NOW + 16 * 60)  # E1 filling fast
-    plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW + 16 * 60)
+def test_plan_avoids_an_end_dock_unlikely_to_have_room():
+    f = make_feed(S1=(3, 5), E1=(5, 1), E2=(5, 12))
+    plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW, chance_fn=fixed(E1=0.05))
     assert plan["end_dock"]["station_id"] == "E2"
+    assert plan["at_risk"] is False
+
+
+def test_plan_keeps_a_risky_dock_when_the_backup_is_close():
+    # E1 is a toss-up, but E2 is next door: going to E1 first still has the lower expected time
+    f = make_feed(S1=(3, 5), E1=(5, 1), E2=(5, 12))
+    plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW, chance_fn=fixed(E1=0.6))
+    assert plan["end_dock"]["station_id"] == "E1"
+
+
+def test_plan_warns_when_every_end_dock_is_unlikely():
+    f = make_feed(S1=(3, 5), E1=(5, 0), E2=(5, 0))
+    plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW, chance_fn=fixed(E1=0.1, E2=0.2, S1=0.1, S2=0.1))
+    assert plan["at_risk"] is True
 
 
 def test_plan_errors_when_no_bikes_anywhere():
     f = make_feed(S1=(0, 5), E1=(0, 12))
-    assert "error" in plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW)
+    assert "error" in plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW, chance_fn=fixed())
 
 
-def test_reroute_keeps_dock_when_safe():
+def test_reroute_keeps_dock_when_it_is_best():
     f = make_feed(E1=(5, 12), E2=(5, 12))
-    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW)
-    assert r["reroute"] is False and r["docks_now"] == 12
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, chance_fn=fixed())
+    assert r["reroute"] is False and r["docks_now"] == 12 and r["chance_open"] == 100
 
 
-def test_reroute_when_dock_fills():
+def test_reroute_when_another_dock_saves_enough_time():
     f = make_feed(E1=(20, 0), E2=(5, 12))
-    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW)
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, chance_fn=fixed(E1=0.0))
     assert r["reroute"] is True
     assert r["new_end_dock"]["station_id"] == "E2"
-    assert "filled" in r["reason"]
+    assert "faster on average" in r["reason"] and "0% chance of room" in r["reason"]
 
 
-def test_reroute_warns_when_nowhere_better():
+def test_reroute_ignores_small_savings():
+    # E1 at 90% vs a sure E2 next door: E2 saves well under REROUTE_MARGIN_MIN, so no flip
+    f = make_feed(E1=(5, 3), E2=(5, 12))
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, chance_fn=fixed(E1=0.9))
+    assert r["reroute"] is False
+
+
+def test_reroute_when_dock_stops_taking_bikes_or_pretend_full():
+    f = make_feed(E1=(5, 12), E2=(5, 12))
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, pretend_full=True, chance_fn=fixed())
+    assert r["reroute"] is True and r["new_end_dock"]["station_id"] == "E2" and "filled" in r["reason"]
+
+
+def test_reroute_warns_when_nowhere_else():
     f = make_feed(E1=(20, 0))
-    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW)
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, pretend_full=True, chance_fn=fixed())
     assert r["reroute"] is False and "warning" in r
 
 
@@ -161,7 +206,7 @@ def test_plan_unknown_address_is_404(client, monkeypatch):
 
 def test_reroute_includes_new_route():
     f = make_feed(E1=(20, 0), E2=(5, 12))
-    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW)
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, chance_fn=fixed(E1=0.0))
     assert [leg["mode"] for leg in r["route"]] == ["BICYCLE", "WALK"]
 
 
@@ -201,10 +246,11 @@ def test_config_only_shares_server_key_on_localhost(client, monkeypatch):
 
 
 def test_shortlist_limits_google_pairs():
-    from app.planner import _shortlist
+    from app.planner import _between, _shortlist
     f = make_feed(S1=(3, 5), S2=(3, 5), E1=(5, 12), E2=(5, 12))
-    starts, ends = _shortlist(f, list(f.stations.values())[:2], list(f.stations.values())[2:], ORIGIN, DEST, NOW, pairs=1)
-    assert [s.station_id for s in starts] == ["S1"] and [e.station_id for e in ends] == ["E1"]
+    st = list(f.stations.values())
+    starts = _shortlist(f, st[:2], st[2:], _between(st[2:]), ORIGIN, DEST, NOW, fixed(), keep=1)
+    assert [s.station_id for s in starts] == ["S1"]
 
 
 

@@ -95,6 +95,20 @@ class LiveFeed:
 
     # ---- reading -------------------------------------------------------------
 
+    def docks_ago(self, station_id: str, minutes: int, now: float | None = None) -> int | None:
+        """Open docks `minutes` ago, or None if we haven't been watching this station that long."""
+        hist = self._history.get(station_id)
+        if not hist:
+            return None
+        cutoff = (now or time.time()) - minutes * 60
+        past = None
+        for ts, docks in hist:
+            if ts <= cutoff:
+                past = docks
+            else:
+                break
+        return past
+
     def docks_change(self, station_id: str, minutes: int = 15, now: float | None = None) -> int:
         """Open docks now minus open docks `minutes` ago (0 if we haven't been running that long)."""
         hist = self._history.get(station_id)

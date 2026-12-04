@@ -680,7 +680,7 @@ export default function App() {
         {plan ? (
           <div id="plan-result">
             {plan.at_risk ? (
-              <p id="alert">Heads up: every dock near your destination may be full when you arrive.</p>
+              <p id="alert">Heads up: every dock near your destination has under a 50% chance of room when you arrive.</p>
             ) : null}
             <div id="overview" hidden={navigating}>
               <p id="eta">Arrive around {clock(plan.total_minutes)}</p>
@@ -693,7 +693,7 @@ export default function App() {
                 />
                 <Step
                   text={`Bike ${mins(end.bike_minutes)} to ${end.name}`}
-                  detail={`About ${Math.round(end.predicted_docks_on_arrival)} open docks expected when you get there`}
+                  detail={`${end.chance_label} chance of room when you get there · about ${Math.round(end.predicted_docks_on_arrival)} open (${end.docks_range[0]}–${end.docks_range[1]})${end.backup ? ` · backup: ${end.backup.name}` : ""}`}
                   turns={route[1]?.steps}
                 />
                 <Step

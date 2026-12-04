@@ -8,10 +8,20 @@ October's real trips beat every simpler rule):
 
   * end candidates: the END_CANDIDATES docks nearest the destination that accept returns
   * chance open:   app/model_v5.py (trees + the % table), at the minute the rider would get there
-  * start docks:   the START_CANDIDATES nearest the rider with a bike; a pair scores
-                   walk to the start + the best end's expected time (+1 minute if it's the last bike)
+  * start docks:   the START_CANDIDATES nearest the rider with a bike, also by expected time (user,
+                   2026-12-04), with the bike model's % that a bike is still there when they walk up:
+                   walk there + (1 - chance of a bike) x extra time if it is empty
+                   extra = walk on to the best other start + change in ride time + (1 - its chance) x 3
+                   A pair (start, end) scores its start's expected time + the end's expected time.
+  * just walk:     one more walking time, origin to destination. Offered when it is within
+                   JUST_WALK_MARGIN_MIN of the bike plan's expected time; suggested when it is faster.
   * times: Google (or the straight-line estimate) for the legs a rider takes; rides between
            candidate end docks always use the free estimate
+
+Near-ties (user, 2026-12-04): options whose expected times are within TIE_MINUTES of the best count as
+tied; among those the higher % wins (to the nearest 5%, as shown), then the shorter walk, because a
+rider on a bike wants to walk as little as possible. So a sure dock beats a 25% one that saves 6 seconds
+on average.
 
 Rerouting uses the same comparison from the rider's position. The rider is moved when another dock is
 expected to save at least REROUTE_MARGIN_MIN, when their dock is under AT_RISK and another dock is faster
@@ -21,6 +31,7 @@ between two docks that are both likely to have room.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -32,7 +43,8 @@ from app.routing import Point, StraightLineRouter, meters_between
 START_CANDIDATES = 5
 END_CANDIDATES = 3
 SECOND_FULL_MINUTES = 3.0    # the backup's own risk, as in the model repo's replay
-LAST_BIKE_PENALTY_MIN = 1.0
+TIE_MINUTES = 0.5            # expected times this close count as tied (user, 2026-12-04)
+JUST_WALK_MARGIN_MIN = 2.0   # show "just walk" when walking is at most this much slower (user, 2026-12-04)
 SHORTLIST_STARTS = 2         # start docks sent to Google (each with the END_CANDIDATES ends)
 REROUTE_MARGIN_MIN = 0.5     # move the rider only for at least this many expected minutes
 AT_RISK = 0.5                # every candidate under this chance -> warn the rider
@@ -56,6 +68,20 @@ def expected_times(ride: list[float], walk: list[float], between: list[list[floa
         exp.append(ride[i] + walk[i] + (1 - chance[i]) * (best if best is not None else SECOND_FULL_MINUTES))
         backup.append(at)
     return exp, backup
+
+
+def rank(expected: list[float], chance: list[float], walk: list[float],
+         tie: float = TIE_MINUTES) -> list[int]:
+    """Indices, best first: lowest expected time, but options within `tie` minutes of the best left are
+    tied, and among them the higher % (nearest 5%) wins, then the shorter walk, then expected time."""
+    left, order = list(range(len(expected))), []
+    while left:
+        best = min(expected[i] for i in left)
+        tied = [i for i in left if expected[i] <= best + tie]
+        pick = min(tied, key=lambda i: (-round(chance[i] * 20), walk[i], expected[i]))
+        order.append(pick)
+        left.remove(pick)
+    return order
 
 
 def _nearest(feed: LiveFeed, point: Point, ok, k: int) -> list[Station]:
@@ -93,6 +119,39 @@ def _rate(feed, ends, rides: list[list[float]], walk, between, before: list[floa
     return out
 
 
+@dataclass
+class _Starts:
+    """Every start candidate's bike estimate, and each (start, end) pair's expected start time."""
+    est: list
+    cost: list[list[float]]           # [start][end]: walk + (1 - chance) x extra
+    backup: list[list[int | None]]    # [start][end]: the start to walk on to if it's empty
+
+
+def _rate_starts(feed, starts, walk: list[float], ends, now, bike_fn) -> _Starts:
+    """Expected time to get a bike, for each start and each end (rides compared by the free estimate)."""
+    s_pts, e_pts = [(s.lat, s.lon) for s in starts], [(e.lat, e.lon) for e in ends]
+    line = StraightLineRouter()
+    between, ride = line.minutes(s_pts, s_pts, "WALK"), line.minutes(s_pts, e_pts, "BICYCLE")
+    est = bike_fn(feed, starts, walk, now)
+    cost, backup = [], []
+    for i in range(len(starts)):
+        c_row, b_row = [], []
+        for e in range(len(ends)):
+            best, at = SECOND_FULL_MINUTES, None
+            for j in range(len(starts)):
+                if j == i:
+                    continue
+                extra = between[i][j] + ride[j][e] - ride[i][e] + (1 - est[j].chance) * SECOND_FULL_MINUTES
+                if at is None or extra < best:
+                    best, at = extra, j
+            same = starts[i].station_id == ends[e].station_id      # no 0-minute ride to the same dock
+            c_row.append(math.inf if same else walk[i] + (1 - est[i].chance) * best)
+            b_row.append(at)
+        cost.append(c_row)
+        backup.append(b_row)
+    return _Starts(est, cost, backup)
+
+
 def _dock_json(s: Station, feed: LiveFeed, **extra) -> dict:
     st = feed.status[s.station_id]
     return {"station_id": s.station_id, "name": s.name, "lat": s.lat, "lon": s.lon,
@@ -108,14 +167,33 @@ def _end_json(e: _End, feed: LiveFeed) -> dict:
         backup=None if e.backup is None else {"station_id": e.backup.station_id, "name": e.backup.name})
 
 
-def _best(rated: list[list[_End]], walk1: list[float], penalty: list[float]) -> tuple[int, _End]:
-    i, e = min(((i, e) for i, row in enumerate(rated) for e in row),
-               key=lambda p: walk1[p[0]] + penalty[p[0]] + p[1].expected)
-    return i, e
+def _start_json(starts, i: int, e: int, rs: _Starts, walk: list[float], feed: LiveFeed) -> dict:
+    est, b = rs.est[i], rs.backup[i][e]
+    shown = dict(predicted_bikes_on_arrival=round(est.predicted, 1),
+                 chance_bike=round(est.chance * 20) * 5, chance_label=model_v5.label(est.chance),
+                 bikes_range=[round(est.low), round(est.high)]) if est.modelled else {}
+    return _dock_json(
+        starts[i], feed, walk_minutes=round(walk[i], 1), expected_minutes=round(rs.cost[i][e], 1), **shown,
+        backup=None if b is None else {"station_id": starts[b].station_id, "name": starts[b].name})
+
+
+def _best(rated: list[list[_End]], rs: _Starts, rows: list[int], walk1: list[float]) -> tuple[int, int]:
+    """(row in `rated`, end index): lowest start + end expected time, near-ties by `rank`. The pair's %
+    is the chance both go as planned (a bike, then room); its walk is both walks. rows[r] = start index."""
+    pairs = [(r, e) for r in range(len(rated)) for e in range(len(rated[r]))]
+    exp = [rs.cost[rows[r]][e] + rated[r][e].expected for r, e in pairs]
+    chance = [rs.est[rows[r]].chance * rated[r][e].est.chance for r, e in pairs]
+    walk = [walk1[r] + rated[r][e].walk for r, e in pairs]
+    return pairs[rank(exp, chance, walk)[0]]
+
+
+def _ranked(ends: list[_End]) -> list[_End]:
+    order = rank([e.expected for e in ends], [e.est.chance for e in ends], [e.walk for e in ends])
+    return [ends[i] for i in order]
 
 
 def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: float | None = None,
-              chance_fn: ChanceFn = model_v5.chances) -> dict:
+              chance_fn: ChanceFn = model_v5.chances, bike_fn: ChanceFn = model_v5.bike_chances) -> dict:
     now = now or time.time()
     starts = _nearest(feed, origin, lambda st: st.is_renting and st.bikes > 0, START_CANDIDATES)
     ends = _nearest(feed, destination, lambda st: st.is_returning, END_CANDIDATES)
@@ -128,47 +206,65 @@ def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: fl
 
     # Shortlist starts with free straight-line times, then ask the real router (Google) only about those:
     # SHORTLIST_STARTS x END_CANDIDATES rides + the walks, ~11 matrix elements per trip.
-    starts = _shortlist(feed, starts, ends, between, origin, destination, now, chance_fn)
+    short = _shortlist(feed, starts, ends, between, origin, destination, now, chance_fn, bike_fn)
 
-    s_pts = [(s.lat, s.lon) for s in starts]
+    # Google (or the estimate) for the shortlisted starts' legs; every start stays a possible backup.
+    s_pts = [(starts[i].lat, starts[i].lon) for i in short]
     walk1 = router.minutes([origin], s_pts, "WALK")[0]
     bike = router.minutes(s_pts, e_pts, "BICYCLE")
     walk2 = [row[0] for row in router.minutes(e_pts, [destination], "WALK")]
+    walk_all = StraightLineRouter().minutes([origin], [(s.lat, s.lon) for s in starts], "WALK")[0]
+    for r, i in enumerate(short):
+        walk_all[i] = walk1[r]
+    rs = _rate_starts(feed, starts, walk_all, ends, now, bike_fn)
     rated = _rate(feed, ends, bike, walk2, between, walk1, now, chance_fn)
-    penalty = [LAST_BIKE_PENALTY_MIN if feed.status[s.station_id].bikes == 1 else 0.0 for s in starts]
-    i, end = _best(rated, walk1, penalty)
-    s_pt, e_pt = s_pts[i], (end.station.lat, end.station.lon)
-    total = walk1[i] + end.ride + end.walk
+    r, e = _best(rated, rs, short, walk1)
+    if math.isinf(rs.cost[short[r]][e] + rated[r][e].expected):
+        return {"error": "The only dock nearby is the same at both ends; this trip is a walk."}
+    i, end = short[r], rated[r][e]
+    s_pt, e_pt = s_pts[r], (end.station.lat, end.station.lon)
+    total = walk1[r] + end.ride + end.walk
+    expected = rs.cost[i][e] + end.expected
+    walk_only = router.minutes([origin], [destination], "WALK")[0][0]
     return {
         "route": [
-            {"mode": "WALK", "minutes": round(walk1[i], 1), **router.leg(origin, s_pt, "WALK")},
+            {"mode": "WALK", "minutes": round(walk1[r], 1), **router.leg(origin, s_pt, "WALK")},
             {"mode": "BICYCLE", "minutes": round(end.ride, 1), **router.leg(s_pt, e_pt, "BICYCLE")},
             {"mode": "WALK", "minutes": round(end.walk, 1), **router.leg(e_pt, destination, "WALK")},
         ],
-        "start_dock": _dock_json(starts[i], feed, walk_minutes=round(walk1[i], 1)),
+        "start_dock": _start_json(starts, i, e, rs, walk_all, feed),
         "end_dock": _end_json(end, feed),
-        "other_end_docks": [_end_json(e, feed) for e in rated[i] if e is not end],
+        "other_end_docks": [_end_json(x, feed) for x in _ranked(rated[r]) if x is not end],   # best first
         "total_minutes": round(total, 1),
-        "expected_minutes": round(walk1[i] + end.expected, 1),
-        "at_risk": all(e.est.chance < AT_RISK for e in rated[i]),
+        "expected_minutes": round(expected, 1),
+        "at_risk": all(x.est.chance < AT_RISK for x in rated[r]),
+        "start_at_risk": rs.est[i].chance < AT_RISK,
+        "just_walk": just_walk(walk_only, expected),
         "router": router.name,
         "feed_age_seconds": None if feed.updated_at is None else round(now - feed.updated_at),
     }
 
 
-def _shortlist(feed, starts, ends, between, origin, destination, now, chance_fn,
-               keep: int = SHORTLIST_STARTS) -> list[Station]:
-    """The `keep` best starts by straight-line estimate (expected time to the best end)."""
+def just_walk(walk_minutes: float, expected_minutes: float) -> dict | None:
+    """Offer walking when it is within JUST_WALK_MARGIN_MIN of the bike plan; suggest it when faster."""
+    if walk_minutes > expected_minutes + JUST_WALK_MARGIN_MIN:
+        return None
+    return {"minutes": round(walk_minutes, 1), "suggested": walk_minutes < expected_minutes,
+            "minutes_vs_bike": round(walk_minutes - expected_minutes, 1)}
+
+
+def _shortlist(feed, starts, ends, between, origin, destination, now, chance_fn, bike_fn,
+               keep: int = SHORTLIST_STARTS) -> list[int]:
+    """Indices of the `keep` best starts by straight-line estimate (start + best end expected time)."""
     est = StraightLineRouter()
     s_pts, e_pts = [(s.lat, s.lon) for s in starts], [(e.lat, e.lon) for e in ends]
     walk1 = est.minutes([origin], s_pts, "WALK")[0]
     bike = est.minutes(s_pts, e_pts, "BICYCLE")
     walk2 = [row[0] for row in est.minutes(e_pts, [destination], "WALK")]
+    rs = _rate_starts(feed, starts, walk1, ends, now, bike_fn)
     rated = _rate(feed, ends, bike, walk2, between, walk1, now, chance_fn)
-    score = [walk1[i] + (LAST_BIKE_PENALTY_MIN if feed.status[s.station_id].bikes == 1 else 0.0)
-             + min(e.expected for e in rated[i]) for i, s in enumerate(starts)]
-    order = sorted(range(len(starts)), key=lambda i: score[i])[:keep]
-    return [starts[i] for i in sorted(order)]
+    score = [min(rs.cost[i][e] + rated[i][e].expected for e in range(len(ends))) for i in range(len(starts))]
+    return sorted(sorted(range(len(starts)), key=lambda i: score[i])[:keep])
 
 
 def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, destination: Point,
@@ -211,14 +307,14 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
         others = rated[1:]
         if not others:
             return keep
-        new = min(others, key=lambda e: e.expected)
+        new = _ranked(others)[0]
         saving = cur.expected - new.expected
         if saving <= 0 or (saving < REROUTE_MARGIN_MIN and cur.est.chance >= AT_RISK):
             return keep
         reason = (f"Your dock has a {model_v5.label(cur.est.chance)} chance of room. "
                   f"{new.station.name} is about {saving:.1f} min faster on average.")
     else:
-        new = min(rated, key=lambda e: e.expected)
+        new = _ranked(rated)[0]
         reason = forced
 
     return {
@@ -233,6 +329,12 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
              **router.leg((new.station.lat, new.station.lon), destination, "WALK")},
         ],
     }
+
+
+def walk_route(router, origin: Point, destination: Point) -> dict:
+    """The "just walk" route, fetched only when the rider taps it (one Google call)."""
+    minutes = router.minutes([origin], [destination], "WALK")[0][0]
+    return {"route": [{"mode": "WALK", "minutes": round(minutes, 1), **router.leg(origin, destination, "WALK")}]}
 
 
 def end_route(feed: LiveFeed, router, start: Point, station_id: str, destination: Point) -> dict:

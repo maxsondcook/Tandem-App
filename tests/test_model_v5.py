@@ -11,12 +11,16 @@ from app.live import LiveFeed, parse_information
 
 CHECK = json.loads((m.FILES / "check.json").read_text())
 NY = ZoneInfo("America/New_York")
+COUNTS = [pytest.param(c, marks=pytest.mark.skipif(not m.has_model(c), reason=f"no {c} model files"))
+          for c in ("docks", "bikes")]
 
 
-def test_trees_and_table_match_the_model_repo_exactly():
+@pytest.mark.parametrize("count", COUNTS)
+def test_trees_and_table_match_the_model_repo_exactly(count):
     """300 rows the export scored: the app's trees and lookup must give the same answers."""
-    model = m.model()
-    for row in CHECK:
+    model = m.model(count)
+    assert model.meta.get("count", "docks") == count
+    for row in json.loads((m.FOLDERS[count] / "check.json").read_text()):
         x = [row[k] for k in ("n", "capacity", "trend15", "trend5", "missing", "habit")] + \
             [row["h"], row["hour_dec"], row["day_type"]]
         pred = min(max(row["n"] + float(model.predict([x])[0]), 0), row["capacity"])
@@ -88,3 +92,20 @@ def test_missing_history_is_flagged():
         {"station_id": sid, "num_docks_available": 4, "is_installed": 1, "is_returning": 1}]}}, now)
     x = m.station_inputs(f, f.stations[sid], now)
     assert x["missing"] == 1.0 and x["trend5"] == 0.0 and x["trend15"] == 0.0
+
+
+@pytest.mark.skipif(not m.has_model("bikes"), reason="no bike model files")
+def test_bike_inputs_use_bikes_and_their_trend():
+    f = LiveFeed()
+    f.stations = parse_information({"data": {"stations": [
+        {"station_id": "X", "name": "X", "lat": 40.73, "lon": -73.99, "capacity": 20}]}})
+    now = datetime(2026, 12, 2, 17, 30, tzinfo=NY).timestamp()
+    for minutes_ago, bikes in ((15, 9), (5, 6), (0, 4)):
+        f.apply_status({"last_updated": now, "data": {"stations": [
+            {"station_id": "X", "num_bikes_available": bikes, "num_ebikes_available": 0,
+             "num_docks_available": 20 - bikes, "is_installed": 1, "is_renting": 1, "is_returning": 1,
+             "last_reported": now}]}}, now - minutes_ago * 60)
+    x = m.station_inputs(f, f.stations["X"], now, "bikes")
+    assert (x["n"], x["trend5"], x["trend15"], x["missing"]) == (4.0, -2.0, -5.0, 0.0)
+    est = m.bike_chances(f, [f.stations["X"]], [4.0], now)[0]
+    assert 0 <= est.chance <= 1 and est.low <= est.high

@@ -235,8 +235,8 @@ function dotsFor(p, endDock, origin) {
   return dots;
 }
 
-function gmapsHref(a, b) {
-  return `https://www.google.com/maps/dir/?api=1&travelmode=bicycling&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}`;
+function gmapsHref(a, b, mode = "bicycling") {
+  return `https://www.google.com/maps/dir/?api=1&travelmode=${mode}&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}`;
 }
 
 function Step({ text, detail, turns, children }) {
@@ -262,6 +262,40 @@ function Step({ text, detail, turns, children }) {
 }
 
 const chanceClass = (pct) => (pct >= 70 ? "good" : pct >= 40 ? "fair" : "poor");
+
+// The pick-up dock's % chance that a bike is still there when the rider walks up, and its backup.
+function StartChance({ dock }) {
+  if (dock.chance_bike == null) return null;
+  return (
+    <div id="start-chance">
+      <span className={`dock-pct ${chanceClass(dock.chance_bike)}`}>{dock.chance_label}</span>
+      <span>
+        chance a bike is still there when you arrive · expect {dock.bikes_range[0]}–{dock.bikes_range[1]} bikes
+        {dock.backup ? <> · Backup: {dock.backup.name}</> : null}
+      </span>
+    </div>
+  );
+}
+
+// "Just walk": shown when walking is within 2 minutes of the bike trip; on top and suggested if faster.
+function JustWalk({ walk, bikeMinutes, chosen, loading, onPick }) {
+  const diff = Math.round(walk.minutes - bikeMinutes);
+  const vs = walk.suggested
+    ? `${Math.max(1, -diff)} min faster than biking`
+    : diff <= 0 ? "about the same as biking" : `${diff} min slower than biking, no dock to worry about`;
+  return (
+    <div id="just-walk" className={walk.suggested ? "suggested" : ""}>
+      <div>
+        <strong>Just walk: {mins(walk.minutes)}</strong>
+        {walk.suggested ? <span className="badge">Suggested</span> : null}
+        <div className="muted">{vs}</div>
+      </div>
+      <button type="button" id="walk-toggle" onClick={onPick} disabled={loading}>
+        {loading ? "Loading…" : chosen ? "Show bike route" : "Walking route"}
+      </button>
+    </div>
+  );
+}
 
 // The drop-off docks the planner rated, best expected time first; the suggested one is pre-selected.
 function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPick }) {
@@ -316,6 +350,8 @@ export default function App() {
   const [listening, setListening] = useState(null);
   const [spoken, setSpoken] = useState({ origin: 0, destination: 0 });
   const [loadingDock, setLoadingDock] = useState(null);
+  const [walking, setWalking] = useState(false);       // showing the "just walk" route
+  const [loadingWalk, setLoadingWalk] = useState(false);
 
   const here = useRef(null);
   const originPicked = useRef(null);
@@ -424,6 +460,36 @@ export default function App() {
     drawRoute(mapEl.current, dotsFor(p, end, p.origin), p.route);
   }
 
+  // Swap between the bike plan and the "just walk" route (fetched once, on the first tap).
+  async function toggleWalk() {
+    const t = trip.current;
+    if (!t || navigating) return;
+    if (walking) {
+      setWalking(false);
+      showPlan(t.plan, t.end);
+      return;
+    }
+    if (!t.walk) {
+      setLoadingWalk(true);
+      try {
+        const r = await post("/api/walk-route", {
+          origin: { lat: t.base.origin.lat, lon: t.base.origin.lon },
+          destination: t.destination,
+        });
+        t.walk = { ...r.route[0], minutes: t.base.just_walk.minutes };
+      } catch (err) {
+        setError(`Couldn't load the walking route: ${err.message}`);
+        return;
+      } finally {
+        setLoadingWalk(false);
+      }
+    }
+    if (trip.current !== t) return;
+    setWalking(true);
+    setLink(gmapsHref(t.base.origin, t.base.destination, "walking"));
+    drawRoute(mapEl.current, [[t.base.origin, "#111", "Start"], [t.base.destination, "#b42318", "Destination"]], [t.walk]);
+  }
+
   useEffect(() => {
     if (plan) showPlan(plan, trip.current?.end || plan.end_dock);
     // Draw once when a plan arrives. Later redraws go through the nav helpers.
@@ -473,6 +539,7 @@ export default function App() {
       return;
     }
     setBusy(true);
+    setWalking(false);
     try {
       const p = await post("/api/plan", {
         origin: start,
@@ -695,9 +762,8 @@ export default function App() {
 
   const end = trip.current?.end || plan?.end_dock;
   const base = trip.current?.base || plan;
-  const endDocks = base
-    ? [base.end_dock, ...(base.other_end_docks || [])].sort((a, b) => a.expected_minutes - b.expected_minutes)
-    : [];
+  // Server order: the suggested dock, then the rest best first (expected time; near-ties by %, then walk).
+  const endDocks = base ? [base.end_dock, ...(base.other_end_docks || [])] : [];
   const destName = plan?.destination.label || "your destination";
   const route = plan?.route || [];
 
@@ -760,18 +826,44 @@ export default function App() {
 
         {plan ? (
           <div id="plan-result">
-            {plan.at_risk ? (
+            {base.just_walk && !navigating ? (
+              <JustWalk
+                walk={base.just_walk}
+                bikeMinutes={base.expected_minutes}
+                chosen={walking}
+                loading={loadingWalk}
+                onPick={toggleWalk}
+              />
+            ) : null}
+            {walking ? (
+              <div id="walk-overview">
+                <p className="eta">Arrive around {clock(base.just_walk.minutes)}</p>
+                <p className="muted">{mins(base.just_walk.minutes)} walk, no bike</p>
+                <ol className="steps">
+                  <Step text={`Walk ${mins(base.just_walk.minutes)} to ${destName}`} turns={trip.current?.walk?.steps} />
+                </ol>
+              </div>
+            ) : null}
+            {plan.at_risk && !walking ? (
               <p id="alert">Heads up: every dock near your destination has under a 50% chance of room when you arrive.</p>
             ) : null}
-            <div id="overview" hidden={navigating}>
+            {base.start_at_risk && !walking && !navigating ? (
+              <p id="start-alert">
+                Heads up: {base.start_dock.name} has a {base.start_dock.chance_label} chance of a bike when you get there.
+                {base.start_dock.backup ? ` If it's empty, walk on to ${base.start_dock.backup.name}.` : ""}
+              </p>
+            ) : null}
+            <div id="overview" hidden={navigating || walking}>
               <p id="eta">Arrive around {clock(plan.total_minutes)}</p>
               <p id="eta-sub" className="muted">{mins(plan.total_minutes)} total · walk, bike, walk</p>
               <ol id="steps">
                 <Step
                   text={`Walk ${mins(plan.start_dock.walk_minutes)} to ${plan.start_dock.name}`}
-                  detail={`${plan.start_dock.bikes} bikes available${plan.start_dock.ebikes ? ` (${plan.start_dock.ebikes} electric)` : ""}`}
+                  detail={`${plan.start_dock.bikes} bikes now${plan.start_dock.ebikes ? ` (${plan.start_dock.ebikes} electric)` : ""}`}
                   turns={route[0]?.steps}
-                />
+                >
+                  <StartChance dock={plan.start_dock} />
+                </Step>
                 <Step text={`Bike ${mins(end.bike_minutes)} to ${end.name}`} turns={route[1]?.steps}>
                   <DockPicker
                     docks={endDocks}
@@ -812,10 +904,10 @@ export default function App() {
             </p>
 
             <div className="row" id="nav-controls">
-              <button type="button" id="start-nav" className="primary" hidden={navigating} onClick={startNav}>
+              <button type="button" id="start-nav" className="primary" hidden={navigating || walking} onClick={startNav}>
                 Start navigation (simulated)
               </button>
-              <label className="row speed">
+              <label className="row speed" hidden={walking}>
                 Speed
                 <select id="speed" value={speed} onChange={(e) => setSpeed(e.target.value)}>
                   <option value="10">10×</option>
@@ -846,7 +938,7 @@ export default function App() {
                 <li key={i} className={line.cls || undefined}>{line.text}</li>
               ))}
             </ol>
-            <p><a id="gmaps" href={link} target="_blank" rel="noopener">Open the bike ride in Google Maps</a></p>
+            <p><a id="gmaps" href={link} target="_blank" rel="noopener">Open the {walking ? "walk" : "bike ride"} in Google Maps</a></p>
           </div>
         ) : null}
         <p id="plan-error" hidden={!error}>{error}</p>

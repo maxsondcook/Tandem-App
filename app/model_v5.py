@@ -1,6 +1,9 @@
-"""Tandem v5 in the app: the % chance a dock has room when the rider gets there, and an 80% range.
+"""Tandem v5 in the app: the % chance a dock has room (or a bike) when the rider gets there, and an 80% range.
 
-Built by the model repo (maxsondcook/tandem-model, model/export_v5_app.py) into app/model_v5/:
+Two models, built the same way by the model repo (maxsondcook/tandem-model, model/retrain_weekly.py):
+  docks   app/model_v5/         free docks at the drop-off dock
+  bikes   app/model_v5_bikes/   bikes to rent at the pick-up dock (user, 2026-12-04)
+Each folder has:
   trees.txt    gradient boosted trees (LightGBM): change in free docks from now
   tables.npz   each station's habit and busyness tier, and the % lookup table
   meta.json    what was built, from which days
@@ -12,7 +15,8 @@ For a station and an arrival time:
      same bucket (situation x trip length x docks-now band x busyness) that leave at least 1 free dock
   3. trip lengths are trained at 5, 10 ... 60 minutes; anything in between blends the two neighbours
 
-Stations newer than the export get no habit (0) and the middle busyness tier.
+Stations newer than the export get no habit (0) and the middle busyness tier. Below, "docks" means
+whichever count the model predicts. Walks under 5 minutes use the 5-minute table (the shortest trained).
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 FILES = Path(__file__).resolve().parent / "model_v5"
+FOLDERS = {"docks": FILES, "bikes": FILES.parent / "model_v5_bikes"}
 NEW_YORK = ZoneInfo("America/New_York")
 TRIP_LENGTHS = np.arange(5, 65, 5)
 BAND_EDGES = [1, 3, 6, 11]                 # docks now: 0 | 1-2 | 3-5 | 6-10 | 11+
@@ -41,6 +46,7 @@ class Estimate:
     predicted: float       # free docks the trees expect
     low: float             # 80% range of free docks on arrival
     high: float
+    modelled: bool = True  # False: a stand-in (no model files), so the page shows no %
 
 
 def day_type(dow: int) -> int:
@@ -126,24 +132,28 @@ class Model:
         return out
 
 
-_model: Model | None = None
+_models: dict[str, Model] = {}
 _lock = threading.Lock()
 
 
-def model() -> Model:
-    global _model
+def has_model(count: str = "docks") -> bool:
+    return (FOLDERS[count] / "trees.txt").is_file()
+
+
+def model(count: str = "docks") -> Model:
     with _lock:
-        if _model is None:
-            _model = Model()
-    return _model
+        if count not in _models:
+            _models[count] = Model(FOLDERS[count])
+    return _models[count]
 
 
-def station_inputs(feed, station, now: float) -> dict:
+def station_inputs(feed, station, now: float, count: str = "docks") -> dict:
     """The trees' inputs for one station right now, from the live feed."""
-    m = model()
+    m = model(count)
     st = feed.status[station.station_id]
-    n = float(st.docks)
-    ago5, ago15 = feed.docks_ago(station.station_id, 5, now), feed.docks_ago(station.station_id, 15, now)
+    n = float(st.docks if count == "docks" else st.bikes)
+    sid = station.station_id
+    ago5, ago15 = feed.count_ago(sid, 5, now, count), feed.count_ago(sid, 15, now, count)
     local = datetime.fromtimestamp(now, timezone.utc).astimezone(NEW_YORK)
     hour_dec = local.hour + local.minute / 60
     dt = day_type(local.weekday())
@@ -159,5 +169,17 @@ def station_inputs(feed, station, now: float) -> dict:
 
 
 def chances(feed, stations: list, minutes: list[float], now: float) -> list[Estimate]:
-    """Estimate for each station, reached `minutes` from now."""
-    return model().estimate([station_inputs(feed, s, now) for s in stations], minutes)
+    """Free docks: estimate for each station, reached `minutes` from now."""
+    return model("docks").estimate([station_inputs(feed, s, now) for s in stations], minutes)
+
+
+def bike_chances(feed, stations: list, minutes: list[float], now: float) -> list[Estimate]:
+    """Bikes to rent: estimate for each station, reached `minutes` from now. Without the bike model's
+    files, a dock with a bike now counts as sure (the app's behaviour before the bike model)."""
+    if not has_model("bikes"):
+        out = []
+        for s in stations:
+            b = float(feed.status[s.station_id].bikes)
+            out.append(Estimate(1.0 if b > 0 else 0.0, b, b, b, modelled=False))
+        return out
+    return model("bikes").estimate([station_inputs(feed, s, now, "bikes") for s in stations], minutes)

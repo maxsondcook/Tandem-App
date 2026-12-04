@@ -168,3 +168,9 @@ def test_place_route_resolves_a_picked_google_suggestion(client, monkeypatch):
     assert res.status_code == 200 and res.get_json()["address"].endswith("10001")
     assert client.post("/api/place", json={"place_id": "nope"}).status_code == 404
     assert client.post("/api/place", json={}).status_code == 400
+
+
+def test_nominatim_label_keeps_the_street_with_a_house_number():
+    assert routing.nominatim_label({"name": "", "display_name": "7, East 8th Street, Manhattan"}, "x") == "7 East 8th Street"
+    assert routing.nominatim_label({"name": "Cooper Union"}, "x") == "Cooper Union"
+    assert routing.nominatim_label({"display_name": "Union Square, Manhattan"}, "x") == "Union Square"

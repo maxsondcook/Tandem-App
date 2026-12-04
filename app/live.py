@@ -5,8 +5,8 @@ Two GBFS feeds:
   station_status       bikes / e-bikes / open docks  -> checked every POLL_SECONDS
 
 Memory stays flat: each poll replaces the previous snapshot instead of adding to it.
-The only history kept is one reading per station per minute for the last
-HISTORY_MINUTES, which is what the model needs ("change over the last 15 minutes").
+The only history kept is one reading (open docks, bikes) per station per minute for the last
+HISTORY_MINUTES, which is what the models need (the 5- and 15-minute trends).
 
 Polling is cheap: requests send the last ETag, so when the feed hasn't changed
 Citi Bike answers 304 Not Modified with no body instead of the ~1 MB file.
@@ -87,7 +87,7 @@ class LiveFeed:
         self.updated_at: float | None = None     # when the feed itself last changed (Citi Bike's clock)
         self.checked_at: float | None = None     # when we last asked
         self.last_error: str | None = None
-        self._history: dict[str, deque[tuple[float, int]]] = {}   # station -> (minute, docks)
+        self._history: dict[str, deque[tuple[float, int, int]]] = {}   # station -> (minute, docks, bikes)
         self._etags: dict[str, str] = {}
         self._info_loaded_at = 0.0
         self._thread: threading.Thread | None = None
@@ -95,34 +95,30 @@ class LiveFeed:
 
     # ---- reading -------------------------------------------------------------
 
-    def docks_ago(self, station_id: str, minutes: int, now: float | None = None) -> int | None:
-        """Open docks `minutes` ago, or None if we haven't been watching this station that long."""
+    def count_ago(self, station_id: str, minutes: int, now: float | None = None,
+                  count: str = "docks") -> int | None:
+        """Open docks (or bikes) `minutes` ago, or None if we haven't watched this station that long."""
         hist = self._history.get(station_id)
         if not hist:
             return None
+        at = 1 if count == "docks" else 2
         cutoff = (now or time.time()) - minutes * 60
         past = None
-        for ts, docks in hist:
-            if ts <= cutoff:
-                past = docks
+        for reading in hist:
+            if reading[0] <= cutoff:
+                past = reading[at]
             else:
                 break
         return past
 
+    def docks_ago(self, station_id: str, minutes: int, now: float | None = None) -> int | None:
+        return self.count_ago(station_id, minutes, now, "docks")
+
     def docks_change(self, station_id: str, minutes: int = 15, now: float | None = None) -> int:
         """Open docks now minus open docks `minutes` ago (0 if we haven't been running that long)."""
-        hist = self._history.get(station_id)
         current = self.status.get(station_id)
-        if not hist or current is None:
-            return 0
-        cutoff = (now or time.time()) - minutes * 60
-        past = None
-        for ts, docks in hist:
-            if ts <= cutoff:
-                past = docks
-            else:
-                break
-        return 0 if past is None else current.docks - past
+        past = self.docks_ago(station_id, minutes, now)
+        return 0 if past is None or current is None else current.docks - past
 
     def summary(self) -> dict:
         return {
@@ -144,9 +140,9 @@ class LiveFeed:
         for sid, st in status.items():
             hist = self._history.setdefault(sid, deque())
             if hist and hist[-1][0] == minute:
-                hist[-1] = (minute, st.docks)
+                hist[-1] = (minute, st.docks, st.bikes)
             else:
-                hist.append((minute, st.docks))
+                hist.append((minute, st.docks, st.bikes))
             while hist and hist[0][0] < now - HISTORY_MINUTES * 60:
                 hist.popleft()
         for gone in self._history.keys() - status.keys():

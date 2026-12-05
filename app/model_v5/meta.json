@@ -1,10 +1,10 @@
 {
- "built": "2026-12-03",
+ "built": "2026-12-04",
  "data": [
   "2026-10-14",
-  "2026-12-01"
+  "2026-12-03"
  ],
- "trees": 143,
+ "trees": 155,
  "features": [
   "n",
   "capacity",
@@ -46,7 +46,7 @@
   0.1,
   0.9
  ],
- "pool_errors": 35677943,
+ "pool_errors": 42087879,
  "thanksgiving_left_out": [
   "2026-11-26",
   "2026-11-27"
@@ -56,5 +56,5 @@
   "busyness_dropped": 0,
   "band_dropped": 0
  },
- "stations": 2487
+ "stations": 2484
 }

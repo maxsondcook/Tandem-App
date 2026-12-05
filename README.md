@@ -124,6 +124,14 @@ set -a; source .env; set +a; python3 -m app.main
 cd frontend && npm install && npm run dev
 ```
 
+**Mac setup notes.**
+
+- Use **Python 3.12**, the same as `.python-version` and the Docker image. If `python3` on your Mac is a different version (for example Anaconda's 3.13), create the environment with that version instead: `conda create -y --prefix .venv python=3.12 pip`. The activate path is `.venv/bin/activate`, with a slash.
+- LightGBM, which runs model v5, needs the OpenMP library `libomp`, and pip doesn't install it. Without it, plans fail with `Library not loaded: @rpath/libomp.dylib`. Install it once:
+  - conda env: `conda install -y -p .venv llvm-openmp`
+  - venv: `brew install libomp`
+- `python3 -m app.main` runs in debug mode and restarts on every `.py` save. If a restart hits an import error (for example a new package isn't installed yet), the server stops and stays down, and the page says "Live Citi Bike data unavailable". Read the traceback in that terminal, install what's missing, and start it again. Don't rebuild `.venv` for that.
+
 Open the Vite address (http://localhost:5173). Vite sends `/api` to the Flask app on port 8000.
 Under **Where to?**, type a starting address (or press *Use my location*)
 and a destination; you get an arrival time, walk / bike / walk directions and the route on a map.
@@ -156,8 +164,10 @@ so also keep a budget alert on in Google Cloud.
 ## Tests
 
 ```bash
-pip install pytest && python -m pytest
+.venv/bin/pip install pytest && .venv/bin/python -m pytest
 ```
+
+`pytest` isn't in `requirements.txt` (the server doesn't need it), so a fresh `.venv` needs it installed once.
 
 ## Deploy on Railway
 

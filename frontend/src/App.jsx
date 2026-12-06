@@ -344,7 +344,7 @@ function saveRide(t, n, speed) {
       v: 1,
       savedAt: Date.now(),
       speed,
-      trip: { base: t.base, plan: t.plan, end: t.end, destination: t.destination },
+      trip: { base: t.base, plan: t.plan, end: t.end, destination: t.destination, fields: t.fields },
       nav: { legs: n.legs, i: n.i, d: n.d, origin: n.origin, reported: n.reported, answered: n.answered },
     }));
   } catch { /* storage full or blocked (private mode): the ride just isn't resumable */ }
@@ -558,6 +558,8 @@ export default function App() {
     trip.current = { ...saved.trip, routes: {} };
     resumeRef.current = saved;
     if (saved.speed) setSpeed(saved.speed);
+    setOrigin(saved.trip.fields?.origin || saved.trip.base?.origin?.label || "");
+    setDestination(saved.trip.fields?.destination || saved.trip.plan.destination?.label || "");
     setPlan(saved.trip.plan);
   }, []);
 
@@ -618,6 +620,7 @@ export default function App() {
         end: p.end_dock,
         destination: { lat: p.destination.lat, lon: p.destination.lon },
         routes: { [p.end_dock.station_id]: p.route.slice(1) },
+        fields: { origin, destination },   // the address boxes as typed, refilled after a reload
       };
       setPlan(p);
     } catch (err) {

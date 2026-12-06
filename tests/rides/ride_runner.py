@@ -160,18 +160,24 @@ class Rider:
         mp.setattr(main, "SUGGEST_RATE_LIMIT", spec.get("suggest_rate_limit", 100_000))
         real = spec.get("model") == "v5"
 
-        def plan_trip(feed, router, o, d):
-            if real:
-                return planner.plan_trip(feed, router, o, d, now=w.now)
-            return planner.plan_trip(feed, router, o, d, now=w.now,
-                                     chance_fn=w.chance_fn("docks"), bike_fn=w.chance_fn("bikes"))
+        both = {} if real else {"chance_fn": w.chance_fn("docks"), "bike_fn": w.chance_fn("bikes")}
 
-        def check_reroute(feed, router, pos, sid, dest, **options):    # options: whatever the route passes
+        def plan_trip(feed, router, o, d, **options):        # options: whatever the route passes
+            return planner.plan_trip(feed, router, o, d, now=w.now, **options, **both)
+
+        def check_reroute(feed, router, pos, sid, dest, **options):
             kw = {} if real else {"chance_fn": w.chance_fn("docks")}
             return planner.check_reroute(feed, router, pos, sid, dest, now=w.now, **options, **kw)
 
+        def pickup(fn):                                       # "No bike" and the walking re-check
+            def call(feed, router, pos, sid, dest, exclude=frozenset(), **options):
+                return fn(feed, router, pos, sid, dest, exclude, now=w.now, **options, **both)
+            return call
+
         mp.setattr(main, "plan_trip", plan_trip)
         mp.setattr(main, "check_reroute", check_reroute)
+        mp.setattr(main, "reroute_start", pickup(planner.reroute_start))
+        mp.setattr(main, "recheck_start", pickup(planner.recheck_start))
 
         def geocode(address, key=None):
             p = self.places.get(address.strip().lower())
@@ -365,8 +371,8 @@ class Rider:
             problems.append("the chosen end dock is also listed as another option")
         if abs(sum(leg["minutes"] for leg in p["route"]) - p["total_minutes"]) > 0.2:
             problems.append("total minutes don't add up")
-        if p["expected_minutes"] < p["total_minutes"] - 0.1:
-            problems.append("expected time is less than the trip itself")
+        if not 0 <= p["expected_minutes"] < 10_000:      # may be below the trip time: a full dock can
+            problems.append("expected time isn't a real number of minutes")   # send you to a nearer backup
         sure = p.get("sure_end_dock")
         if sure and sure["station_id"] in [e["station_id"], *(d["station_id"] for d in p["other_end_docks"])]:
             problems.append("the surer dock is already one of the plan's docks")

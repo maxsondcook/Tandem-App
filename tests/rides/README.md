@@ -19,9 +19,16 @@ tests/rides/
   rides/R*.yaml      one sample ride per file
   ride_runner.py     plays a ride and checks it
   test_rides.py      makes every ride file a pytest test
+  test_rules.py      Phase 2: rules every trip must follow, on thousands of random cities
 ```
 
-Test-only packages: `pip install -r tests/requirements.txt` (pytest, PyYAML).
+`test_rules.py` uses `hypothesis`: it makes up random docks, %, places and junk requests, and when a
+rule breaks it shrinks the city to the smallest one that still breaks it and prints it. Copy that city
+into a ride file (or a plain test, as `test_a_dock_showing_50_percent...` does) so it stays fixed.
+The margins you decided (0.5 min ties and reroutes, 2 min "just walk") are written in the test itself, so
+changing them in the planner fails the test until you change them here too.
+
+Test-only packages: `pip install -r tests/requirements.txt` (pytest, PyYAML, hypothesis).
 
 ## Writing a ride
 
@@ -74,8 +81,8 @@ steps:
 A value can be exact (`end_dock: E1`), `{contains: text}`, `{at_least: n}` or `{between: [a, b]}`.
 
 **Checked on every plan and every reroute, in every ride:** walk/bike/walk legs; start ≠ end dock;
-the start dock really has a bike and the end dock takes returns; minutes add up; expected time ≥ trip
-time; every % is 0–100 in steps of 5 and shown as just "85%", never a word.
+the start dock really has a bike and the end dock takes returns; minutes add up; expected time is a real number
+of minutes; every % is 0–100 in steps of 5 and shown as just "85%", never a word.
 
 **Found a bug?** Write the ride that shows it first (with `known_issue:`), then fix the app and delete
 the `known_issue` line.

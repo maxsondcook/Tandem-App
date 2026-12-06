@@ -1,0 +1,9 @@
+# Two neighbourhoods ~10 km apart, for trips whose bike leg runs past Citi Bike's included time.
+docks:
+  A1: {name: Downtown Dock,   at: [40.7100, -74.0100], capacity: 20, start: [5, 10]}
+  A2: {name: Downtown Next,   at: [40.7110, -74.0090], capacity: 20, start: [5, 10]}
+  B1: {name: Uptown Dock,     at: [40.8000, -73.9600], capacity: 20, start: [5, 10]}
+  B2: {name: Uptown Next,     at: [40.8010, -73.9610], capacity: 20, start: [5, 10]}
+places:
+  downtown: {at: [40.7098, -74.0102], label: 1 Downtown Pl}
+  uptown:   {at: [40.8002, -73.9598], label: 500 Uptown Blvd}

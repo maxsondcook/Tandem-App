@@ -185,8 +185,9 @@ def _dock_json(s: Station, feed: LiveFeed, **extra) -> dict:
 def ride_fee(bike_minutes: float) -> dict | None:
     """Extra Citi Bike charge for a classic-bike leg longer than the included time, or None.
 
-    Uses the minutes as shown to the rider (whole minutes), so "31 min" is 1 minute over."""
-    shown = round(bike_minutes)
+    Uses the minutes as shown to the rider (whole minutes), so "31 min" is 1 minute over. Rounds like the
+    page does (bike_minutes to 0.1, then halves up), so the note and the "Bike N min" step always agree."""
+    shown = math.floor(round(bike_minutes, 1) + 0.5)
     if shown <= PASS_INCLUDED_MIN:
         return None
     over_pass = shown - PASS_INCLUDED_MIN

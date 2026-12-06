@@ -358,3 +358,10 @@ def test_dock_full_keeps_the_best_nearby_when_there_is_no_sure_dock():
     r = check_reroute(f, LINE, at_e1, "E1", DEST, NOW, dock_full=True,
                       chance_fn=fixed(E2=0.3, E3=0.2, E4=0.1, F1=0.1))
     assert r["new_end_dock"]["station_id"] == "E2" and r["reason"] == "End Closest is full."
+
+
+def test_fee_minutes_match_the_bike_step_on_the_page():
+    # The page shows Math.round(bike_minutes) with bike_minutes rounded to 0.1; 50.46 -> 50.5 -> "51 min".
+    assert ride_fee(50.46)["bike_minutes"] == 51
+    assert ride_fee(50.5)["bike_minutes"] == 51      # Python's round() would give 50
+    assert ride_fee(50.44)["bike_minutes"] == 50

@@ -26,7 +26,7 @@ app/routing.py          walking/biking times (Google Routes, or straight-line es
 frontend/               React + Vite page (npm run dev). The production build is frontend/dist
 db/schema.sql           schema
 scripts/load_sample.py  creates the schema + loads data/citibike_rush_hour_sample.csv if empty
-tests/                  pytest tests for the routes, the planner and the models (no database needed)
+tests/                  every test: unit tests, sample rides, random-trip rules, screen tests (tests/README.md)
 ```
 
 ## Data
@@ -184,11 +184,23 @@ so also keep a budget alert on in Google Cloud.
 
 ## Tests
 
+One command checks everything before a change reaches riders. It prints PASS, or the step that failed:
+
 ```bash
-.venv/bin/pip install pytest && .venv/bin/python -m pytest
+scripts/check.sh          # backend tests, sample rides, random-trip rules, page build, screen tests (~40 s)
+scripts/check.sh --fast   # everything except the browser (~10 s)
 ```
 
-`pytest` isn't in `requirements.txt` (the server doesn't need it), so a fresh `.venv` needs it installed once.
+First time only:
+
+```bash
+.venv/bin/pip install -r tests/requirements.txt
+npm --prefix tests/e2e ci && npx --prefix tests/e2e playwright install chromium
+```
+
+GitHub runs `scripts/check.sh` on every pull request (`.github/workflows/check.yml`) and checks the live
+site after every deploy and every 6 hours (`scripts/smoke.py`, `.github/workflows/smoke.yml`).
+What each kind of test is for, and how to add one: [tests/README.md](tests/README.md).
 
 ## Deploy on Railway
 

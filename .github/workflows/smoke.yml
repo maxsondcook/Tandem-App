@@ -1,0 +1,29 @@
+# After every deploy, and every 6 hours: is the LIVE site healthy? (scripts/smoke.py)
+# Railway reports each deploy to GitHub (Deployments); when one succeeds this checks the live site.
+# It must NOT run on push: Railway's "Wait for CI" waits for every workflow on the commit, and this one
+# waits for Railway, so on push the two would wait for each other forever.
+# A failure here means riders are affected now: look at Railway's deploy logs, or roll back in Railway.
+name: smoke
+
+on:
+  deployment_status:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    if: github.event_name != 'deployment_status' || github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - name: Wait for this deploy to answer, then check the live site
+        if: github.event_name == 'deployment_status'
+        run: python scripts/smoke.py --wait-for "${{ github.event.deployment.sha }}"
+      - name: Check the live site
+        if: github.event_name != 'deployment_status'
+        run: python scripts/smoke.py

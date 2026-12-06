@@ -107,6 +107,22 @@ def _point(obj) -> tuple[float, float]:
     return lat, lon
 
 
+MAX_EXCLUDE = 50
+
+
+def _exclude(body) -> frozenset[str]:
+    """Station ids the rider reported this ride ("No bike" / "Dock is full"). Raises ValueError."""
+    raw = body.get("exclude") or []
+    if not isinstance(raw, list) or len(raw) > MAX_EXCLUDE:
+        raise ValueError(f"exclude must be a list of up to {MAX_EXCLUDE} station ids")
+    out = set()
+    for sid in raw:
+        if not isinstance(sid, str) or not 0 < len(sid) <= 64:
+            raise ValueError("each excluded station id must be a string of 1-64 characters")
+        out.add(sid)
+    return frozenset(out)
+
+
 class PlaceNotFound(Exception):
     pass
 
@@ -299,21 +315,26 @@ def just_walk_route():
 
 @app.post("/api/reroute")
 def reroute():
-    """Mid-ride: {position:{lat,lon}, station_id, destination:{lat,lon}} -> keep going or switch dock.
+    """Mid-ride: {position:{lat,lon}, station_id, destination:{lat,lon}, exclude?:[ids]} -> keep going
+    or switch dock.
 
-    {"pretend_full": true} acts as if the dock just filled up (test page's reroute button)."""
+    {"dock_full": true}: the rider tapped "Dock is full" at the dock -> reroute now.
+    {"pretend_full": true}: the test page's "Pretend my dock filled up" button (same reroute).
+    exclude: docks the rider reported earlier this ride; never offered again."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
     body = request.get_json(silent=True) or {}
     try:
         position, destination = _point(body.get("position")), _point(body.get("destination"))
         station_id = str(body["station_id"])
+        exclude = _exclude(body)
     except (KeyError, TypeError, ValueError) as exc:
         return jsonify(error=f"Send position, destination and station_id ({exc})."), 400
     if (busy := _feed_ready()):
         return busy
     return jsonify(check_reroute(feed, get_router(), position, station_id, destination,
-                                 pretend_full=body.get("pretend_full") is True))
+                                 pretend_full=body.get("pretend_full") is True,
+                                 dock_full=body.get("dock_full") is True, exclude=exclude))
 
 
 if __name__ == "__main__":

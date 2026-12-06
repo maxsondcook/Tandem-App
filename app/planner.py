@@ -280,16 +280,21 @@ def _shortlist(feed, starts, ends, between, origin, destination, now, chance_fn,
 
 def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, destination: Point,
                   now: float | None = None, pretend_full: bool = False,
-                  chance_fn: ChanceFn = model_v5.chances) -> dict:
+                  chance_fn: ChanceFn = model_v5.chances, dock_full: bool = False,
+                  exclude=frozenset()) -> dict:
     """Mid-ride check: keep heading to `station_id`, or switch to a dock with a lower expected time?
 
-    pretend_full treats the rider's dock as full, so the test page can show a reroute on demand.
+    dock_full: the rider is at the dock and tapped "Dock is full" -> reroute now, whatever the feed says.
+    pretend_full: the same, from the test page's "Pretend my dock filled up" button.
+    exclude: docks the rider reported earlier this ride; never offered again.
     """
     now = now or time.time()
     current = feed.stations.get(station_id)
     st = feed.status.get(station_id)
     if current is None or st is None:
         forced = "Your dock is not reporting right now."
+    elif dock_full or station_id in exclude:
+        forced = f"{current.name} is full."
     elif not st.is_returning:
         forced = "Your dock stopped accepting returns."
     elif pretend_full:
@@ -297,7 +302,7 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
     else:
         forced = None
 
-    ends = [e for e in _nearest(feed, destination, lambda s: s.is_returning, END_CANDIDATES)
+    ends = [e for e in _nearest(feed, destination, lambda s: s.is_returning, END_CANDIDATES, exclude)
             if e.station_id != station_id]
     if forced is None:
         ends = [current] + ends

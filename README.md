@@ -100,7 +100,7 @@ suggestion doesn't flip between two docks that both likely have room.
 | GET | `/api/live/nearby?lat=&lon=&k=` | Closest docks with live bikes / open docks |
 | POST | `/api/geocode` | `{address}` → `{lat, lon, label}` |
 | POST | `/api/plan` | `origin` / `destination` as `{address}` or `{lat, lon}` → start dock, end dock, route lines |
-| POST | `/api/reroute` | `{position, station_id, destination}` → keep going, or a new end dock |
+| POST | `/api/reroute` | `{position, station_id, destination, exclude?, dock_full?}` → keep going, or a new end dock. `dock_full`: the rider tapped "Dock is full". `exclude`: docks reported this ride, never offered again |
 | POST | `/api/end-route` | `{start, station_id, destination}` → bike + walk legs to a drop-off dock the rider picked |
 | POST | `/api/walk-route` | `{origin, destination}` → the "just walk" leg |
 

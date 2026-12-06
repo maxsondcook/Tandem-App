@@ -23,10 +23,13 @@ tied; among those the higher % wins (to the nearest 5%, as shown), then the shor
 rider on a bike wants to walk as little as possible. So a sure dock beats a 25% one that saves 6 seconds
 on average.
 
-Rerouting uses the same comparison from the rider's position. The rider is moved when another dock is
-expected to save at least REROUTE_MARGIN_MIN, when their dock is under AT_RISK and another dock is faster
-on average at all, or when their dock stops taking bikes. The margin keeps the suggestion from flipping
-between two docks that are both likely to have room.
+Rerouting keeps the rider on the dock they are riding to (user, 2026-12-05: a rider who picks a sure
+dock over a faster, less sure one must not be moved back for time alone). They are moved only when
+  * their dock stops taking bikes, stops reporting, or fills up -> the best other dock;
+  * their dock's % drops under AT_RISK -> the best other dock that is faster on average;
+  * another dock is at least REROUTE_MARGIN_MIN faster on average AND its % (to the nearest 5%, as
+    shown) is at least theirs -> the best such dock.
+The margin keeps the suggestion from flipping between two docks that are equally sure.
 """
 
 from __future__ import annotations
@@ -187,6 +190,11 @@ def _best(rated: list[list[_End]], rs: _Starts, rows: list[int], walk1: list[flo
     return pairs[rank(exp, chance, walk)[0]]
 
 
+def _shown(chance: float) -> int:
+    """The % as the rider sees it, to the nearest 5 (in 5% steps)."""
+    return round(chance * 20)
+
+
 def _ranked(ends: list[_End]) -> list[_End]:
     order = rank([e.expected for e in ends], [e.est.chance for e in ends], [e.walk for e in ends])
     return [ends[i] for i in order]
@@ -304,15 +312,22 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
         keep.update(eta_minutes=round(cur.ride, 1), predicted_docks_on_arrival=round(cur.est.predicted, 1),
                     chance_open=round(cur.est.chance * 20) * 5, chance_label=model_v5.label(cur.est.chance),
                     expected_minutes=round(cur.expected, 1))
-        others = rated[1:]
-        if not others:
+        mine = _shown(cur.est.chance)
+        if cur.est.chance < AT_RISK:
+            better = [o for o in rated[1:] if o.expected < cur.expected]
+        else:
+            better = [o for o in rated[1:]
+                      if cur.expected - o.expected >= REROUTE_MARGIN_MIN and _shown(o.est.chance) >= mine]
+        if not better:
             return keep
-        new = _ranked(others)[0]
+        new = _ranked(better)[0]
         saving = cur.expected - new.expected
-        if saving <= 0 or (saving < REROUTE_MARGIN_MIN and cur.est.chance >= AT_RISK):
-            return keep
-        reason = (f"Your dock has a {model_v5.label(cur.est.chance)} chance of room. "
-                  f"{new.station.name} is about {saving:.1f} min faster on average.")
+        if cur.est.chance < AT_RISK:
+            reason = (f"Your dock dropped to a {model_v5.label(cur.est.chance)} chance of room. "
+                      f"{new.station.name} has {model_v5.label(new.est.chance)}.")
+        else:
+            reason = (f"{new.station.name} is now {model_v5.label(new.est.chance)} and about "
+                      f"{saving:.1f} min faster.")
     else:
         new = _ranked(rated)[0]
         reason = forced

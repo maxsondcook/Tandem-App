@@ -119,12 +119,37 @@ def test_reroute_keeps_dock_when_it_is_best():
     assert r["reroute"] is False and r["docks_now"] == 12 and r["chance_open"] == 100
 
 
-def test_reroute_when_another_dock_saves_enough_time():
+def test_reroute_when_your_dock_drops_under_half():
     f = make_feed(E1=(20, 0), E2=(5, 12))
     r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, chance_fn=fixed(E1=0.0))
     assert r["reroute"] is True
     assert r["new_end_dock"]["station_id"] == "E2"
-    assert "faster on average" in r["reason"] and "0% chance of room" in r["reason"]
+    assert "dropped to a 0%" in r["reason"] and "100%" in r["reason"]
+
+
+def test_reroute_keeps_a_sure_dock_over_a_faster_less_sure_one():
+    # The rider picked E2 (100%) over the app's E1 (70%, faster): never move them for time alone
+    f = make_feed(E1=(5, 12), E2=(5, 12))
+    for c in (0.7, 0.9, 0.3):
+        r = check_reroute(f, StraightLineRouter(), ORIGIN, "E2", DEST, NOW, chance_fn=fixed(E1=c))
+        assert r["reroute"] is False and r["chance_open"] == 100
+
+
+def test_reroute_when_a_faster_dock_becomes_as_sure():
+    f = make_feed(E1=(5, 12), E2=(5, 12))
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E2", DEST, NOW, chance_fn=fixed())
+    assert r["reroute"] is True and r["new_end_dock"]["station_id"] == "E1"
+    assert "100%" in r["reason"] and "faster" in r["reason"]
+    # as shown, to the nearest 5%: 88% and 90% both show as 90%
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E2", DEST, NOW, chance_fn=fixed(E1=0.88, E2=0.9))
+    assert r["reroute"] is True and r["new_end_dock"]["station_id"] == "E1"
+
+
+def test_reroute_keeps_dock_at_half_or_more():
+    # 50% is not under the at-risk line: a faster but less sure dock doesn't pull the rider over
+    f = make_feed(E1=(5, 12), E2=(5, 12))
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E2", DEST, NOW, chance_fn=fixed(E1=0.45, E2=0.5))
+    assert r["reroute"] is False
 
 
 def test_reroute_ignores_small_savings():

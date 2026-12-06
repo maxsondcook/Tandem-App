@@ -483,19 +483,25 @@ def reroute_start(feed: LiveFeed, router, position: Point, station_id: str, dest
 
 
 START_LOCK_M = 100           # within this of the pick-up dock, the walking check never switches docks
+DECLINE_COOLDOWN_S = 300     # after Google turns a time-only switch down, don't ask again for 5 minutes
+_DECLINED: dict[tuple, float] = {}   # (pick-up, other pick-up, drop-off, destination) -> when turned down
 
 
 def recheck_start(feed: LiveFeed, router, position: Point, station_id: str, destination: Point,
                   exclude=frozenset(), now: float | None = None, chance_fn: ChanceFn = model_v5.chances,
                   bike_fn: ChanceFn = model_v5.bike_chances, end_id: str | None = None) -> dict:
-    """While the rider walks to `station_id`: keep it, or switch to a better pick-up dock? Same rule as the drop-off check (check_reroute): switch by itself only when
-    the dock stops renting or shows 0 bikes, its % drops under 50%, or another plan is at least
-    REROUTE_MARGIN_MIN faster on average and its pick-up is at least as sure (nearest 5%).
+    """While the rider walks to `station_id`: keep it, or switch to a better pick-up dock? Same rule as
+    the drop-off check (check_reroute): switch by itself only when the dock stops renting or shows 0
+    bikes, its % drops under 50%, or another plan is at least REROUTE_MARGIN_MIN faster on average and
+    its pick-up is at least as sure (nearest 5%).
     Never switches within START_LOCK_M of the dock; "No bike" at the dock covers that.
     end_id: the drop-off the rider is heading for (maybe picked by hand); every switch keeps it (user,
     2026-12-05), unless it stopped taking bikes.
-    Runs every 30 s on the walk, so the comparison uses the free straight-line estimate; `router`
-    (Google) is asked only for the new plan when it switches (one plan's worth of calls)."""
+    Runs every 30 s on the walk, so the comparison uses the free straight-line estimate. A switch for
+    time alone is then confirmed with `router` (Google) for both plans, because the rider's plan came
+    from Google and the two estimates can disagree by more than the margin (user, 2026-12-05: the check
+    must not undo a plan seconds later over that). If Google says no, the same switch is not asked
+    about again for DECLINE_COOLDOWN_S. Other switches ask `router` once, for the new plan."""
     now = now or time.time()
     dock, st = feed.stations.get(station_id), feed.status.get(station_id)
     keep = {"reroute": False, "station_id": station_id, "bikes_now": None if st is None else st.bikes}
@@ -538,16 +544,42 @@ def recheck_start(feed: LiveFeed, router, position: Point, station_id: str, dest
         if mine < AT_RISK * 100:
             forced = f"{name}: {mine}% chance of a bike."
         else:
-            plan = _real_plan(feed, router, position, destination, now, chance_fn, bike_fn, avoid, best, end_id)
-            new = plan["start_dock"]
-            return {"reroute": True, "plan": plan,
-                    "reason": f"{new['name']} is {theirs}% and about {faster:.1f} min faster. Go there instead: "
-                              f"{mins_text(new['walk_minutes'])} walk."}
+            return _confirm_time_switch(feed, router, position, destination, now, chance_fn, bike_fn,
+                                        station_id, skip, avoid, end_id, new["station_id"], keep)
     plan = _real_plan(feed, router, position, destination, now, chance_fn, bike_fn, avoid, best, end_id)
     new = plan["start_dock"]
     sure = f"{new['chance_bike']}%" if "chance_bike" in new else f"{new['bikes']} bikes now"
     return {"reroute": True, "plan": plan,
             "reason": f"{forced} Go to {new['name']} instead: {sure}, {mins_text(new['walk_minutes'])} walk."}
+
+
+def _confirm_time_switch(feed, router, position, destination, now, chance_fn, bike_fn, station_id, skip,
+                         avoid, end_id, new_id, keep) -> dict:
+    """The free estimate wants a switch for time alone: plan both with `router` (Google) and switch only
+    if it agrees (at least REROUTE_MARGIN_MIN faster, pick-up at least as sure). Remembers a no."""
+    key = (station_id, new_id, end_id, round(destination[0], 4), round(destination[1], 4))
+    for k, t in list(_DECLINED.items()):
+        if now - t >= DECLINE_COOLDOWN_S:
+            del _DECLINED[k]
+    if key in _DECLINED:
+        return keep
+    cur = plan_trip(feed, router, position, destination, now, chance_fn, bike_fn, exclude=skip,
+                    start_id=station_id, end_id=end_id)
+    plan = plan_trip(feed, router, position, destination, now, chance_fn, bike_fn, exclude=avoid,
+                     start_id=new_id, end_id=end_id)
+    if "error" in cur or "error" in plan:
+        _DECLINED[key] = now            # can't confirm: keep the rider's plan
+        return keep
+    faster = cur["expected_minutes"] - plan["expected_minutes"]
+    mine = cur["start_dock"].get("chance_bike", 100)
+    theirs = plan["start_dock"].get("chance_bike", 100)
+    if faster < REROUTE_MARGIN_MIN or theirs < mine:
+        _DECLINED[key] = now
+        return keep
+    new = plan["start_dock"]
+    return {"reroute": True, "plan": plan,
+            "reason": f"{new['name']} is {theirs}% and about {faster:.1f} min faster. Go there instead: "
+                      f"{mins_text(new['walk_minutes'])} walk."}
 
 
 def _real_plan(feed, router, position, destination, now, chance_fn, bike_fn, avoid, best: dict,

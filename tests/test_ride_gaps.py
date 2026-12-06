@@ -331,8 +331,31 @@ def test_walking_check_asks_google_once_for_the_new_plan():
     assert g.calls == one_plan.calls                   # exactly one plan's worth, not two per check
 
 
-# ---- Walking check keeps the rider's drop-off (#3) -------------------------------------------
-# (user, 2026-12-05: a drop-off picked by hand was lost when the walking check switched pick-up.)
+# ---- Walking check: Google confirms a time-only switch, and the rider's drop-off is kept (#3) ----
+# (user, 2026-12-05: the plan used Google and the check the straight-line estimate, so a "same %, 0.5 min
+# faster" dock could flip the rider seconds after the plan; and a drop-off picked by hand was lost.)
+
+
+class SlowToS2(StraightLineRouter):
+    """Stands in for Google when it disagrees with the free estimate: every leg touching S2 is 3 min longer."""
+    name = "google-ish"
+
+    def __init__(self, s2):
+        self.s2, self.calls = s2, 0
+
+    def minutes(self, origins, destinations, mode):
+        self.calls += 1
+        out = super().minutes(origins, destinations, mode)
+        return [[m + (3.0 if self.s2 in (o, d) else 0.0) for d, m in zip(destinations, row)]
+                for o, row in zip(origins, out)]
+
+    def leg(self, *a, **k):
+        self.calls += 1
+        return super().leg(*a, **k)
+
+
+def s2_point(f):
+    return (f.stations["S2"].lat, f.stations["S2"].lon)
 
 
 def test_plan_keeps_a_given_drop_off_dock():
@@ -349,6 +372,34 @@ def test_walking_check_keeps_the_riders_drop_off_when_it_switches():
                       end_id="E1")
     assert r["reroute"] is True and r["plan"]["start_dock"]["station_id"] == "S2"
     assert r["plan"]["end_dock"]["station_id"] == "E1"
+
+
+def test_walking_check_does_not_switch_when_google_disagrees():
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    assert walk_check(f, MIDWAY)["reroute"] is True           # the free estimate alone would switch
+    g = SlowToS2(s2_point(f))
+    r = recheck_start(f, g, MIDWAY, "S1", DEST, now=NOW, chance_fn=fixed(), bike_fn=fixed())
+    assert r["reroute"] is False and r["station_id"] == "S1"
+
+
+def test_walking_check_waits_before_asking_google_again():
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    g = SlowToS2(s2_point(f))
+    recheck_start(f, g, MIDWAY, "S1", DEST, now=NOW, chance_fn=fixed(), bike_fn=fixed())
+    asked = g.calls
+    assert asked > 0
+    r = recheck_start(f, g, MIDWAY, "S1", DEST, now=NOW + 30, chance_fn=fixed(), bike_fn=fixed())
+    assert r["reroute"] is False and g.calls == asked          # 30 s later: no new Google calls
+    recheck_start(f, g, MIDWAY, "S1", DEST, now=NOW + planner.DECLINE_COOLDOWN_S + 1,
+                  chance_fn=fixed(), bike_fn=fixed())
+    assert g.calls > asked                                     # after the cool-down: asks again
+
+
+def test_walking_check_still_switches_at_once_on_zero_bikes_without_asking_twice():
+    f = make_feed(S1=(0, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    g = SlowToS2(s2_point(f))
+    r = recheck_start(f, g, SOUTH, "S1", DEST, now=NOW, chance_fn=fixed(), bike_fn=fixed())
+    assert r["reroute"] is True and r["plan"]["start_dock"]["station_id"] == "S2"
 
 
 def test_walking_check_endpoint_passes_the_drop_off(client, monkeypatch):

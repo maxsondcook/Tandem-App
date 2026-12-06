@@ -793,7 +793,8 @@ export default function App() {
     saveRide(trip.current, n, speedRef.current);
   }
 
-  // While walking to the pick-up dock: every 30 s, keep it or switch (same rule as the drop-off check).
+  // While walking to the pick-up dock: every 30 s, keep it or switch (same rule as the drop-off check;
+  // a switch for time alone is confirmed with Google, and the drop-off is kept).
   async function checkStart() {
     const n = nav.current;
     const t = trip.current;

@@ -87,8 +87,9 @@ def rank(expected: list[float], chance: list[float], walk: list[float],
     return order
 
 
-def _nearest(feed: LiveFeed, point: Point, ok, k: int) -> list[Station]:
-    found = [s for sid, s in feed.stations.items() if sid in feed.status and ok(feed.status[sid])]
+def _nearest(feed: LiveFeed, point: Point, ok, k: int, exclude=frozenset()) -> list[Station]:
+    found = [s for sid, s in feed.stations.items()
+             if sid in feed.status and sid not in exclude and ok(feed.status[sid])]
     found.sort(key=lambda s: meters_between(point, (s.lat, s.lon)))
     return found[:k]
 
@@ -201,10 +202,12 @@ def _ranked(ends: list[_End]) -> list[_End]:
 
 
 def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: float | None = None,
-              chance_fn: ChanceFn = model_v5.chances, bike_fn: ChanceFn = model_v5.bike_chances) -> dict:
+              chance_fn: ChanceFn = model_v5.chances, bike_fn: ChanceFn = model_v5.bike_chances,
+              exclude=frozenset()) -> dict:
+    """exclude: station ids the rider reported (no bike / full) this ride; never picked again."""
     now = now or time.time()
-    starts = _nearest(feed, origin, lambda st: st.is_renting and st.bikes > 0, START_CANDIDATES)
-    ends = _nearest(feed, destination, lambda st: st.is_returning, END_CANDIDATES)
+    starts = _nearest(feed, origin, lambda st: st.is_renting and st.bikes > 0, START_CANDIDATES, exclude)
+    ends = _nearest(feed, destination, lambda st: st.is_returning, END_CANDIDATES, exclude)
     if not starts:
         return {"error": "No dock with a bike near your starting point right now."}
     if not ends:

@@ -77,4 +77,6 @@ button:disabled { opacity: 0.5; cursor: default; }
 #at-dock button { flex: 1; padding: 1.1rem; font-size: 1.15rem; font-weight: 600; color: #fff; border: none; border-radius: 12px; }
 #at-dock .ok { background: #0f5132; }
 #at-dock .bad { background: #b42318; }
+#sure-dock { padding: 0.7rem 0.9rem; border-radius: 8px; background: #ecfdf3; color: #0f5132; }
+#sure-dock button { margin-left: 0.3rem; }
 #ride-fee { margin: -0.6rem 0 1rem; padding: 0.5rem 0.8rem; border-radius: 8px; background: #f2f4f7; color: #333; font-size: 0.9rem; }

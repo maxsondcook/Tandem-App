@@ -983,7 +983,9 @@ export default function App() {
   const end = trip.current?.end || plan?.end_dock;
   const base = trip.current?.base || plan;
   // Server order: the suggested dock, then the rest best first (expected time; near-ties by %, then walk).
-  const endDocks = base ? [base.end_dock, ...(base.other_end_docks || [])] : [];
+  const endDocks = base
+    ? [base.end_dock, ...(base.other_end_docks || []), ...(base.sure_end_dock ? [base.sure_end_dock] : [])]
+    : [];
   const destName = plan?.destination.label || "your destination";
   const route = plan?.route || [];
 
@@ -1066,6 +1068,15 @@ export default function App() {
             ) : null}
             {plan.at_risk && !walking ? (
               <p id="alert">Heads up: every dock near your destination has under a 50% chance of room when you arrive.</p>
+            ) : null}
+            {base.sure_end_dock && !walking && !navigating && end.station_id !== base.sure_end_dock.station_id ? (
+              <p id="sure-dock">
+                {base.sure_end_dock.name} has a {base.sure_end_dock.chance_label} chance of room,{" "}
+                {mins(base.sure_end_dock.walk_minutes)} walk to {destName}.{" "}
+                <button type="button" onClick={() => pickEnd(base.sure_end_dock)} disabled={!!loadingDock}>
+                  Use {base.sure_end_dock.name}
+                </button>
+              </p>
             ) : null}
             {base.start_at_risk && !walking && !navigating ? (
               <p id="start-alert">

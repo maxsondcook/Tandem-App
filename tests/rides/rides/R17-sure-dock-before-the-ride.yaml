@@ -1,0 +1,16 @@
+name: Every nearby drop-off is very low, so the plan offers a surer dock further out
+covers: [D1, G8]
+story: >
+  The three docks nearest work are all at 10%. Before the ride starts the plan still picks the best
+  of them, and also offers Work Farther (100%), a longer walk, as a choice. The rider takes it and
+  is never moved back (user, 2026-12-05: always try to give alternatives).
+chances:
+  0: {E1: 10, E2: 10, E3: 10}
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 200, at_risk: true, sure_end_dock: E4, chance_open: 10}
+  - pick_end: E4
+    expect: {status: 200, end_dock: E4, legs: [BICYCLE, WALK]}
+  - walk_to_bike:
+  - ride:
+    expect: {reroutes: [], warnings: [], arrived_at: E4, room_at_dropoff: true}

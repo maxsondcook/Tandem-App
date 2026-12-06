@@ -435,3 +435,42 @@ def test_plan_suggests_the_sure_dock_in_a_near_tie():
     e1 = next(d for d in plan["other_end_docks"] if d["station_id"] == "E1")
     assert e1["expected_minutes"] < plan["end_dock"]["expected_minutes"] <= e1["expected_minutes"] + 0.5
     assert plan["end_dock"]["station_id"] == "E2" and plan["end_dock"]["chance_open"] == 100
+
+
+# ---- very low docks: a surer dock further out (before the ride: a choice; mid-ride: moved there), warn only when there is none (user, 2026-12-05) ----
+
+WIDE = {"data": {"stations": INFO["data"]["stations"] + [
+    {"station_id": "E3", "name": "End Third", "lat": 40.7460, "lon": -73.9962, "capacity": 20},
+    {"station_id": "E4", "name": "End Farther", "lat": 40.7478, "lon": -73.9950, "capacity": 20},
+    {"station_id": "F1", "name": "Too Far", "lat": 40.7700, "lon": -73.9950, "capacity": 20},
+]}}
+
+
+def wide_feed(**docks_bikes) -> LiveFeed:
+    f = LiveFeed()
+    f.stations = parse_information(WIDE)
+    f.apply_status(status(**docks_bikes), NOW)
+    return f
+
+
+ALL = dict(S1=(5, 10), S2=(5, 10), E1=(5, 10), E2=(5, 10), E3=(5, 10), E4=(5, 10), F1=(5, 10))
+
+
+def test_plan_offers_a_sure_dock_when_every_nearby_one_is_very_low():
+    p = plan_trip(wide_feed(**ALL), StraightLineRouter(), ORIGIN, DEST, NOW,
+                  chance_fn=fixed(E1=0.1, E2=0.2, E3=0.0))
+    assert p["sure_end_dock"]["station_id"] == "E4" and p["sure_end_dock"]["chance_open"] == 100
+    assert p["end_dock"]["station_id"] != "E4"          # the plan's own pick still follows expected time
+
+
+def test_plan_offers_no_sure_dock_when_a_nearby_one_is_25_or_more():
+    p = plan_trip(wide_feed(**ALL), StraightLineRouter(), ORIGIN, DEST, NOW,
+                  chance_fn=fixed(E1=0.1, E2=0.25, E3=0.0))
+    assert p["sure_end_dock"] is None
+
+
+def test_sure_dock_must_be_50_or_more_and_a_short_walk():
+    # E4 at 45% is not sure enough; F1 is 100% but ~20 min on foot from the destination
+    p = plan_trip(wide_feed(**ALL), StraightLineRouter(), ORIGIN, DEST, NOW,
+                  chance_fn=fixed(E1=0.1, E2=0.1, E3=0.1, E4=0.45))
+    assert p["sure_end_dock"] is None

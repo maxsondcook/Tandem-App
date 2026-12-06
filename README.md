@@ -87,6 +87,10 @@ page). The rider keeps the dock they are riding to unless it closes, fills or st
 under 50% and another dock is faster on average **and** shows a higher %; or another dock is at least
 0.5 minutes faster and shows at least the same %.
 
+**Very low docks (under 25%).** If every dock near the destination is under 25%, the plan also returns
+`sure_end_dock`: the nearest dock at 50% or more (of the 10 nearest, at most a 15-minute walk), shown as a
+choice.
+
 ## API
 
 | Method | Path | What it does |

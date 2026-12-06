@@ -239,6 +239,7 @@ class Rider:
             start_backup=(data["start_dock"]["backup"] or {}).get("station_id"),
             end_backup=(data["end_dock"]["backup"] or {}).get("station_id"),
             other_end_docks=[d["station_id"] for d in data["other_end_docks"]],
+            sure_end_dock=(data.get("sure_end_dock") or {}).get("station_id"),
             chance_bike=data["start_dock"].get("chance_bike"), chance_open=data["end_dock"]["chance_open"],
             start_at_risk=data["start_at_risk"], at_risk=data["at_risk"], router=data["router"],
             just_walk="hidden" if jw is None else ("suggested" if jw["suggested"] else "shown"),
@@ -257,7 +258,8 @@ class Rider:
         data = res.get_json() or {}
         facts = {"status": res.status_code, "error": data.get("error", "")}
         if res.status_code == 200:
-            choices = [self.plan["end_dock"], *self.plan["other_end_docks"]]
+            choices = [self.plan["end_dock"], *self.plan["other_end_docks"],
+                       *([self.plan["sure_end_dock"]] if self.plan.get("sure_end_dock") else [])]
             self.end = next((d for d in choices if d["station_id"] == sid), {"station_id": sid})
             self.legs = [self.legs[0], *(leg["minutes"] for leg in data["route"])]
             facts.update(end_dock=sid, legs=[leg["mode"] for leg in data["route"]])
@@ -356,7 +358,10 @@ class Rider:
             problems.append("total minutes don't add up")
         if p["expected_minutes"] < p["total_minutes"] - 0.1:
             problems.append("expected time is less than the trip itself")
-        for d in [s, e, *p["other_end_docks"]]:
+        sure = p.get("sure_end_dock")
+        if sure and sure["station_id"] in [e["station_id"], *(d["station_id"] for d in p["other_end_docks"])]:
+            problems.append("the surer dock is already one of the plan's docks")
+        for d in [s, e, *p["other_end_docks"], *([sure] if sure else [])]:
             problems += _percent_problems(d)
         if problems:
             raise RideFailed(f"{self.name}: plan breaks the rules: " + "; ".join(problems))

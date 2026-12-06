@@ -61,7 +61,7 @@ steps:
 
 | Action | Checks |
 |---|---|
-| `plan: {from, to}` | `status`, `error`, `start_dock`, `end_dock`, `start_backup`, `end_backup`, `other_end_docks`, `chance_bike`, `chance_open`, `start_at_risk`, `at_risk`, `just_walk` (hidden / shown / suggested), `router`, `total_minutes`, `expected_minutes` |
+| `plan: {from, to}` | `status`, `error`, `start_dock`, `end_dock`, `start_backup`, `end_backup`, `other_end_docks`, `sure_end_dock`, `chance_bike`, `chance_open`, `start_at_risk`, `at_risk`, `just_walk` (hidden / shown / suggested), `router`, `total_minutes`, `expected_minutes` |
 | `pick_end: E2` | `status`, `error`, `end_dock`, `legs` |
 | `just_walk:` | `status`, `legs`, `minutes` |
 | `wait: 5` | nothing; the clock moves 5 minutes |

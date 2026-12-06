@@ -31,6 +31,12 @@ dock over a faster, less sure one must not be moved back for time alone). They a
   * another dock is at least REROUTE_MARGIN_MIN faster on average AND its % (to the nearest 5%, as
     shown) is at least theirs -> the best such dock.
 The margin keeps the suggestion from flipping between two docks that are equally sure.
+
+Very low docks (user, 2026-12-05: warn only when the dock is very low and there is no other option, tell
+the rider before the ride if possible, always try to give alternatives). "Very low" is under VERY_LOW.
+  * plan: when every nearby drop-off dock is very low, look further out (SURE_SEARCH_DOCKS docks, at most
+    SURE_MAX_WALK_MIN on foot to the destination) for the nearest dock at AT_RISK or more, and return it
+    as `sure_end_dock`, a choice next to the plan's own pick (which still follows expected time).
 """
 
 from __future__ import annotations
@@ -52,6 +58,9 @@ JUST_WALK_MARGIN_MIN = 2.0   # show "just walk" when walking is at most this muc
 SHORTLIST_STARTS = 2         # start docks sent to Google (each with the END_CANDIDATES ends)
 REROUTE_MARGIN_MIN = 0.5     # move the rider only for at least this many expected minutes
 AT_RISK = 0.5                # every candidate under this chance -> warn the rider
+VERY_LOW = 0.25              # a dock under this chance -> look further out for a surer one (user, 2026-12-05)
+SURE_SEARCH_DOCKS = 10       # how many docks nearest the destination that search looks at
+SURE_MAX_WALK_MIN = 15.0     # ...and the longest walk from such a dock to the destination
 
 # Citi Bike classic-bike ride time and overage, from citibikenyc.com/pricing (read 2026-12-05).
 # No hard cutoff: every minute past the included time is charged. Single ride and day pass share 30 min.
@@ -224,6 +233,33 @@ def _ranked(ends: list[_End]) -> list[_End]:
     return [ends[i] for i in order]
 
 
+def _sure_dock(feed: LiveFeed, router, here: Point, destination: Point, skip, before: float, now,
+               chance_fn: ChanceFn) -> _End | None:
+    """The dock nearest the destination (fewest minutes on foot) that is AT_RISK or surer, from the
+    SURE_SEARCH_DOCKS nearest, walk at most SURE_MAX_WALK_MIN, none in `skip`. Candidates are compared with
+    the free estimate; only the chosen one goes to `router` (2 elements). before: minutes until `here`."""
+    found = [s for s in _nearest(feed, destination, lambda st: st.is_returning, SURE_SEARCH_DOCKS)
+             if s.station_id not in skip]
+    if not found:
+        return None
+    line, pts = StraightLineRouter(), [(s.lat, s.lon) for s in found]
+    walk = [row[0] for row in line.minutes(pts, [destination], "WALK")]
+    ride = line.minutes([here], pts, "BICYCLE")[0]
+    near = [i for i in range(len(found)) if walk[i] <= SURE_MAX_WALK_MIN]
+    if not near:
+        return None
+    est = chance_fn(feed, [found[i] for i in near], [before + ride[i] for i in near], now)
+    ok = sorted((walk[i], k) for k, i in enumerate(near) if est[k].chance >= AT_RISK)
+    if not ok:
+        return None
+    k = ok[0][1]
+    dock = found[near[k]]
+    pt = (dock.lat, dock.lon)
+    bike = router.minutes([here], [pt], "BICYCLE")[0][0]
+    foot = router.minutes([pt], [destination], "WALK")[0][0]
+    return _End(dock, bike, foot, est[k], bike + foot + (1 - est[k].chance) * SECOND_FULL_MINUTES, None)
+
+
 def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: float | None = None,
               chance_fn: ChanceFn = model_v5.chances, bike_fn: ChanceFn = model_v5.bike_chances,
               exclude=frozenset(), start_id: str | None = None) -> dict:
@@ -267,6 +303,10 @@ def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: fl
     total = walk1[r] + end.ride + end.walk
     expected = rs.cost[i][e] + end.expected
     walk_only = router.minutes([origin], [destination], "WALK")[0][0]
+    sure = None
+    if all(x.est.chance < VERY_LOW for x in rated[r]):
+        sure = _sure_dock(feed, router, s_pt, destination, set(exclude) | {x.station_id for x in ends},
+                          walk1[r], now, chance_fn)
     return {
         "route": [
             {"mode": "WALK", "minutes": round(walk1[r], 1), **router.leg(origin, s_pt, "WALK")},
@@ -279,6 +319,7 @@ def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: fl
         "total_minutes": round(total, 1),
         "expected_minutes": round(expected, 1),
         "at_risk": all(x.est.chance < AT_RISK for x in rated[r]),
+        "sure_end_dock": None if sure is None else _end_json(sure, feed),   # every nearby dock very low
         "start_at_risk": rs.est[i].chance < AT_RISK,
         "just_walk": just_walk(walk_only, expected),
         "router": router.name,

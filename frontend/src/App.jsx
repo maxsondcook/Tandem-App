@@ -336,6 +336,7 @@ function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPi
 const RIDE_KEY = "tandem.ride";
 const RIDE_MAX_AGE_MS = 3 * 60 * 60 * 1000;   // older than 3 hours: the ride is over, start fresh
 const SAVE_EVERY_MS = 2000;
+const START_CHECK_MS = 30000;   // pick-up dock re-check while walking (PRD says ~1 min; 30 s for fast sims)
 
 function saveRide(t, n, speed) {
   try {
@@ -762,7 +763,7 @@ export default function App() {
     }
   }
 
-  // A new pick-up dock after "No bike": new walk, ride and drop-off; save it.
+  // A new pick-up dock (from "No bike" or the walking check): new walk, ride and drop-off; save it.
   function applyStartPlan(n, t, r) {
     const p = {
       ...r.plan,
@@ -786,6 +787,30 @@ export default function App() {
     redrawNav();
     setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, p.start_dock, "walking"));
     saveRide(trip.current, n, speedRef.current);
+  }
+
+  // While walking to the pick-up dock: every 30 s, keep it or switch (same rule as the drop-off check).
+  async function checkStart() {
+    const n = nav.current;
+    const t = trip.current;
+    n.lastStartCheck = performance.now();
+    n.checkingStart = true;
+    try {
+      const r = await post("/api/reroute-start", {
+        position: { lat: n.pos[0], lon: n.pos[1] },
+        station_id: t.plan.start_dock.station_id,
+        destination: t.destination,
+        exclude: n.reported,
+        walking: true,
+      });
+      // Skip if the ride ended, the rider reached the dock, or "No bike" already moved them meanwhile.
+      if (nav.current !== n || n.i !== 0 || n.atDock || n.busy || trip.current !== t) return;
+      if (r.reroute) applyStartPlan(n, t, r);
+    } catch (err) {
+      if (nav.current === n) logLine(`Couldn't check your pick-up dock: ${err.message}`, "reroute");
+    } finally {
+      n.checkingStart = false;
+    }
   }
 
   // At the drop-off dock the rider tapped "Dock is full": reroute now, and never offer it again.
@@ -901,6 +926,9 @@ export default function App() {
       return base;
     });
 
+    if (n.i === 0 && !n.atDock && !n.busy && !n.checkingStart && now - n.lastStartCheck > START_CHECK_MS) {
+      checkStart();
+    }
     if (leg.mode === "BICYCLE" && !n.checking && (now - n.lastCheck > 15000 || n.pretendFull || n.dockFull)) {
       checkDock();
     }
@@ -925,6 +953,8 @@ export default function App() {
       d: saved ? saved.nav.d : 0,
       last: performance.now(),
       lastCheck: -Infinity,         // a resumed ride checks its drop-off dock straight away
+      lastStartCheck: saved ? -Infinity : performance.now(),   // ...and its pick-up dock; a new plan is fresh
+      checkingStart: false,
       lastSave: 0,
       checking: false,
       pretendFull: false,

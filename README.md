@@ -101,7 +101,7 @@ suggestion doesn't flip between two docks that both likely have room.
 | POST | `/api/geocode` | `{address}` → `{lat, lon, label}` |
 | POST | `/api/plan` | `origin` / `destination` as `{address}` or `{lat, lon}` → start dock, end dock, route lines |
 | POST | `/api/reroute` | `{position, station_id, destination, exclude?, dock_full?}` → keep going, or a new end dock. `dock_full`: the rider tapped "Dock is full". `exclude`: docks reported this ride, never offered again |
-| POST | `/api/reroute-start` | `{position, station_id, destination, exclude?}` → the rider tapped "No bike": a new plan from where they stand (new pick-up dock, walk to it, best drop-off). |
+| POST | `/api/reroute-start` | `{position, station_id, destination, exclude?}` → the rider tapped "No bike": a new plan from where they stand (new pick-up dock, walk to it, best drop-off). With `walking: true` it is the check every 30 s on the walk to the dock: `{reroute: false, chance_bike}` or the same new plan |
 | POST | `/api/end-route` | `{start, station_id, destination}` → bike + walk legs to a drop-off dock the rider picked |
 | POST | `/api/walk-route` | `{origin, destination}` → the "just walk" leg |
 

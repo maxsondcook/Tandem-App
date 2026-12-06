@@ -225,10 +225,15 @@ def _ranked(ends: list[_End]) -> list[_End]:
 
 def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: float | None = None,
               chance_fn: ChanceFn = model_v5.chances, bike_fn: ChanceFn = model_v5.bike_chances,
-              exclude=frozenset()) -> dict:
-    """exclude: station ids the rider reported (no bike / full) this ride; never picked again."""
+              exclude=frozenset(), start_id: str | None = None) -> dict:
+    """exclude: station ids the rider reported (no bike / full) this ride; never picked again.
+    start_id: score only this pick-up dock (the one the rider is walking to); the others stay backups."""
     now = now or time.time()
     starts = _nearest(feed, origin, lambda st: st.is_renting and st.bikes > 0, START_CANDIDATES, exclude)
+    if start_id is not None and start_id not in [s.station_id for s in starts]:
+        if start_id not in feed.stations:
+            return {"error": "That pick-up dock is not reporting right now."}
+        starts = [feed.stations[start_id]] + starts[:START_CANDIDATES - 1]
     ends = _nearest(feed, destination, lambda st: st.is_returning, END_CANDIDATES, exclude)
     if not starts:
         return {"error": "No dock with a bike near your starting point right now."}
@@ -240,6 +245,8 @@ def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: fl
     # Shortlist starts with free straight-line times, then ask the real router (Google) only about those:
     # SHORTLIST_STARTS x END_CANDIDATES rides + the walks, ~11 matrix elements per trip.
     short = _shortlist(feed, starts, ends, between, origin, destination, now, chance_fn, bike_fn)
+    if start_id is not None:
+        short = [[s.station_id for s in starts].index(start_id)]
 
     # Google (or the estimate) for the shortlisted starts' legs; every start stays a possible backup.
     s_pts = [(starts[i].lat, starts[i].lon) for i in short]
@@ -392,6 +399,66 @@ def reroute_start(feed: LiveFeed, router, position: Point, station_id: str, dest
     new = plan["start_dock"]
     reason = f"No bike at {name}. Go to {new['name']}: {new['bikes']} bikes now, {mins_text(new['walk_minutes'])} walk."
     return {"reroute": True, "reason": reason, "plan": plan}
+
+
+START_LOCK_M = 100           # within this of the pick-up dock, the walking check never switches docks
+
+
+def recheck_start(feed: LiveFeed, router, position: Point, station_id: str, destination: Point,
+                  exclude=frozenset(), now: float | None = None, chance_fn: ChanceFn = model_v5.chances,
+                  bike_fn: ChanceFn = model_v5.bike_chances) -> dict:
+    """While the rider walks to `station_id`: keep it, or switch to a better pick-up dock (and re-pick
+    the drop-off from it)? Same rule as the drop-off check (check_reroute): switch by itself only when
+    the dock stops renting or shows 0 bikes, its % drops under 50%, or another plan is at least
+    REROUTE_MARGIN_MIN faster on average and its pick-up is at least as sure (nearest 5%).
+    Never switches within START_LOCK_M of the dock; "No bike" at the dock covers that."""
+    now = now or time.time()
+    dock, st = feed.stations.get(station_id), feed.status.get(station_id)
+    keep = {"reroute": False, "station_id": station_id, "bikes_now": None if st is None else st.bikes}
+    if dock is not None and meters_between(position, (dock.lat, dock.lon)) <= START_LOCK_M:
+        return keep
+    name = dock.name if dock else "Your pick-up dock"
+    skip = frozenset(exclude) - {station_id}
+    if dock is None or st is None:
+        forced = f"{name} is not reporting right now."
+    elif not st.is_renting:
+        forced = f"{name} stopped renting bikes."
+    elif st.bikes == 0:
+        forced = f"{name}: 0 bikes now."
+    else:
+        forced = None
+
+    best = plan_trip(feed, router, position, destination, now, chance_fn, bike_fn,
+                     exclude=skip | {station_id} if forced else skip)
+    if "error" in best:
+        return {**keep, "warning": f"{forced} No other dock with a bike near you right now."} if forced else keep
+    new = best["start_dock"]
+    if forced is None:
+        if new["station_id"] == station_id:
+            return {**keep, "chance_bike": new.get("chance_bike")}
+        cur = plan_trip(feed, router, position, destination, now, chance_fn, bike_fn, exclude=skip,
+                        start_id=station_id)
+        if "error" in cur:
+            return keep
+        mine = cur["start_dock"].get("chance_bike", 100)
+        theirs = new.get("chance_bike", 100)
+        keep["chance_bike"] = cur["start_dock"].get("chance_bike")
+        faster = cur["expected_minutes"] - best["expected_minutes"]
+        if mine < AT_RISK * 100:
+            switch = faster > 0
+        else:
+            switch = faster >= REROUTE_MARGIN_MIN and theirs >= mine
+        if not switch:
+            return keep
+        if mine < AT_RISK * 100:
+            forced = f"{name}: {mine}% chance of a bike."
+        else:
+            return {"reroute": True, "plan": best,
+                    "reason": f"{new['name']} is {theirs}% and about {faster:.1f} min faster. Go there instead: "
+                              f"{mins_text(new['walk_minutes'])} walk."}
+    sure = f"{new['chance_bike']}%" if "chance_bike" in new else f"{new['bikes']} bikes now"
+    return {"reroute": True, "plan": best,
+            "reason": f"{forced} Go to {new['name']} instead: {sure}, {mins_text(new['walk_minutes'])} walk."}
 
 
 def mins_text(m: float) -> str:

@@ -8,6 +8,7 @@
   resumed ride's first dock check must work with only what the page saved.
 """
 
+from dataclasses import replace
 from functools import partial
 
 import pytest
@@ -201,3 +202,95 @@ def test_resumed_ride_check_needs_only_what_the_page_saved(client):
     res = client.post("/api/reroute", json=saved)
     assert res.status_code == 200
     assert res.get_json()["station_id"] == "E2"
+
+
+# ---- Pick-up re-check while walking (E3, PRD pick-up reroute) -----------------------------------
+
+from app.planner import recheck_start  # noqa: E402
+
+SOUTH = (40.7280, -73.9950)      # ~220 m south of S1, walking north to it
+MIDWAY = (40.7315, -73.9950)     # ~165 m past S1, ~165 m short of S2
+
+
+def walk_check(f, pos, dock="S1", bikes=None, **kw):
+    return recheck_start(f, LINE, pos, dock, DEST, now=NOW, chance_fn=fixed(), bike_fn=fixed(**(bikes or {})), **kw)
+
+
+def test_walking_check_keeps_a_dock_on_the_way_even_under_50():
+    # S1 at 30% but on the way to S2: trying S1 first is still faster on average -> keep (same as drop-off).
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    assert walk_check(f, SOUTH, bikes={"S1": 0.3})["reroute"] is False
+
+
+def test_walking_check_keeps_a_good_dock():
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    r = walk_check(f, SOUTH)
+    assert r["reroute"] is False and r["station_id"] == "S1"
+
+
+def test_walking_check_switches_when_chance_drops_under_50():
+    # ~110 m past S1: S2 is only ~0.1 min faster, so at 100% the rider keeps S1 (under the 0.5 min margin).
+    near = (40.7310, -73.9950)
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    assert walk_check(f, near)["reroute"] is False
+    r = walk_check(f, near, bikes={"S1": 0.3})
+    assert r["reroute"] is True and r["plan"]["start_dock"]["station_id"] == "S2"
+    assert r["reason"].startswith("Start Near: 30% chance of a bike. Go to Start Far instead: 100%, ")
+    assert "likely" not in r["reason"].lower() and "risky" not in r["reason"].lower()
+
+
+def test_walking_check_switches_at_once_on_zero_bikes():
+    f = make_feed(S1=(0, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    r = walk_check(f, SOUTH)
+    assert r["reroute"] is True and r["plan"]["start_dock"]["station_id"] == "S2"
+    assert r["reason"].startswith("Start Near: 0 bikes now.")
+
+
+def test_walking_check_switches_when_dock_stops_renting():
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    f.status["S1"] = replace(f.status["S1"], is_renting=False)
+    r = walk_check(f, SOUTH)
+    assert r["reroute"] is True and "stopped renting" in r["reason"]
+
+
+def test_walking_check_never_switches_within_100_m():
+    f = make_feed(S1=(0, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    r = walk_check(f, ORIGIN)            # ~55 m from S1
+    assert r["reroute"] is False and r["station_id"] == "S1"
+
+
+def test_walking_check_measures_from_where_the_rider_is_now():
+    # Past S1 now: S2 is ahead and faster, and just as sure -> switch.
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    r = walk_check(f, MIDWAY)
+    assert r["reroute"] is True and r["plan"]["start_dock"]["station_id"] == "S2"
+    assert r["plan"]["route"][0]["path"][0] in (list(MIDWAY), MIDWAY)
+    assert r["reason"].startswith("Start Far is 100% and about ") and "min faster. Go there instead:" in r["reason"]
+
+
+def test_walking_check_keeps_dock_when_faster_one_is_less_sure():
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    r = walk_check(f, MIDWAY, bikes={"S1": 0.9, "S2": 0.85})
+    assert r["reroute"] is False and r["chance_bike"] == 90
+
+
+def test_walking_check_never_offers_a_reported_dock():
+    f = make_feed(S1=(0, 5), S2=(4, 5), E1=(0, 12), E2=(0, 12))
+    r = walk_check(f, SOUTH, exclude={"S2"})
+    assert r["reroute"] is False and "No other dock with a bike" in r["warning"]
+
+
+def test_walking_check_re_picks_the_drop_off():
+    f = make_feed(S1=(0, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    r = recheck_start(f, LINE, SOUTH, "S1", DEST, now=NOW, chance_fn=fixed(E1=0.1), bike_fn=fixed())
+    assert r["plan"]["end_dock"]["station_id"] == "E2"
+
+
+def test_walking_check_endpoint(client, monkeypatch):
+    monkeypatch.setattr(main, "recheck_start", partial(recheck_start, now=NOW, **chances()))
+    main.feed.status["S1"] = replace(main.feed.status["S1"], bikes=0)
+    res = client.post("/api/reroute-start", json={
+        "position": pt(SOUTH), "station_id": "S1", "destination": pt(DEST), "walking": True})
+    body = res.get_json()
+    assert res.status_code == 200 and body["reroute"] is True
+    assert body["plan"]["start_dock"]["station_id"] == "S2" and body["plan"]["origin"]["lat"] == SOUTH[0]

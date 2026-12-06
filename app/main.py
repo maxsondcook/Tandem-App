@@ -16,7 +16,7 @@ from flask import Flask, jsonify, request, send_from_directory
 
 from app import budget, db
 from app.live import feed
-from app.planner import check_reroute, end_route, plan_trip, reroute_start, walk_route
+from app.planner import check_reroute, end_route, plan_trip, recheck_start, reroute_start, walk_route
 from app.routing import geocode, geocode_place_id, get_router, google_key, meters_between, suggest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -341,7 +341,9 @@ def reroute():
 def reroute_pickup():
     """At the pick-up dock, the rider tapped "No bike": {position:{lat,lon}, station_id,
     destination:{lat,lon}, exclude?:[ids]} -> a new plan from where they stand (new pick-up dock with
-    bikes, walk to it, best drop-off), never using a reported dock."""
+    bikes, walk to it, best drop-off), never using a reported dock.
+    walking: true -> the check while the rider walks to the dock: keep it unless the drop-off rule says
+    switch ({reroute: false, chance_bike} or the same reroute answer)."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
     body = request.get_json(silent=True) or {}
@@ -353,7 +355,9 @@ def reroute_pickup():
         return jsonify(error=f"Send position, destination and station_id ({exc})."), 400
     if (busy := _feed_ready()):
         return busy
-    result = reroute_start(feed, get_router(), position, station_id, destination, exclude)
+    walking = body.get("walking") is True
+    check = recheck_start if walking else reroute_start
+    result = check(feed, get_router(), position, station_id, destination, exclude)
     if result.get("reroute"):
         result["plan"]["origin"] = {"lat": position[0], "lon": position[1], "label": None}
         result["plan"]["destination"] = {"lat": destination[0], "lon": destination[1], "label": None}

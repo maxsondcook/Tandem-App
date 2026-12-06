@@ -1,0 +1,16 @@
+name: Hold steady when the backup is close
+covers: [G1, G4, G5, C9]
+story: >
+  Work Corner's % wobbles: 60%, then 30%, then back to 90%. Work Next (100%) is the backup, close
+  by. Trying the nearer dock and falling back costs less than switching, so the rider is never
+  moved and arrives at Work Corner.
+chances:
+  2: {E1: 60}
+  4: {E1: 30}
+  6: {E1: 90}
+steps:
+  - plan: {from: home, to: work}
+    expect: {end_dock: E1}
+  - walk_to_bike:
+  - ride:
+    expect: {reroutes: [], check_failures: 0, arrived_at: E1}

@@ -1,0 +1,17 @@
+name: Rate limits
+covers: [A18, B10, J7]
+story: >
+  The route limit is set to 3 a minute. The 4th plan is refused (429), but address suggestions
+  have their own limit and keep working.
+rate_limit: 3
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 200}
+  - plan: {from: home, to: work}
+    expect: {status: 200}
+  - plan: {from: home, to: gym}
+    expect: {status: 200}
+  - plan: {from: home, to: work}
+    expect: {status: 429}
+  - suggest: wor
+    expect: {status: 200, count: 1}

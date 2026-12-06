@@ -1,0 +1,23 @@
+name: Dock fills while riding
+covers: [G2, G7, G10, H1]
+story: >
+  The rider is riding to Work Corner. Two minutes in, it fills up and the app moves them to
+  Work Next. A few minutes later Work Next stops taking bikes, and they are moved again.
+  They arrive at the third dock, which has room.
+feed:
+  3: {E1: [20, 0]}
+  7: {E2: {returning: false}}
+chances:
+  3: {E1: 0}
+steps:
+  - plan: {from: home, to: work}
+    expect: {end_dock: E1}
+  - walk_to_bike:
+  - ride:
+    expect:
+      reroutes: [E2, E3]
+      reasons: {contains: stopped accepting returns}
+      arrived_at: E3
+      room_at_dropoff: true
+  - walk_to_destination:
+    expect: {arrived: true}

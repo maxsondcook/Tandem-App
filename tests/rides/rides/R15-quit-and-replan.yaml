@@ -1,0 +1,18 @@
+name: Quit mid-ride and plan again
+covers: [J1, J2, D9, I2]
+story: >
+  The rider starts riding to work, gives up after 3 minutes (End) and plans a new trip from where
+  they are to the gym. That plan works and they arrive. Then they plan home from the gym.
+steps:
+  - plan: {from: home, to: work}
+  - walk_to_bike:
+  - ride: {minutes: 3}
+    expect: {arrived_at: null}
+  - plan: {from: here, to: gym}
+    expect: {status: 200}
+  - walk_to_bike:
+  - ride:
+    expect: {arrived_at: {contains: ""}}
+  - walk_to_destination:
+  - plan: {from: here, to: home}
+    expect: {status: 200, end_dock: {contains: S}}

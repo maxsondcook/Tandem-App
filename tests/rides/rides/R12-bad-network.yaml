@@ -1,0 +1,14 @@
+name: Google down and a dock goes quiet
+covers: [B4, G9, B12]
+story: >
+  Google is down: every Google call fails, so the app plans with estimates instead of erroring.
+  Mid-ride, the rider's dock stops reporting to the feed; the app moves them to another dock.
+google: failing
+feed:
+  3: {E1: gone}
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 200, end_dock: E1}
+  - walk_to_bike:
+  - ride:
+    expect: {reroutes: [E2], reasons: {contains: not reporting}, arrived_at: E2}

@@ -1,0 +1,26 @@
+name: Happy path
+covers: [A2, B1, C1, C5, C14, E1, F1, G1, H1, I1]
+story: >
+  Plenty of bikes and room everywhere. The rider picks home and work from the suggestions,
+  walks to the nearest dock, rides to the dock next to work without being moved, and arrives.
+
+steps:
+  - suggest: hom
+    expect: {status: 200, count: {at_least: 1}}
+  - plan: {from: home, to: work}
+    expect:
+      status: 200
+      start_dock: S1
+      end_dock: E1
+      chance_bike: 100
+      chance_open: 100
+      start_backup: S2
+      just_walk: hidden
+      start_at_risk: false
+      at_risk: false
+  - walk_to_bike:
+    expect: {bike_at_pickup: true}
+  - ride:
+    expect: {reroutes: [], check_failures: 0, arrived_at: E1, room_at_dropoff: true}
+  - walk_to_destination:
+    expect: {arrived: true, minute: {between: [8, 14]}}

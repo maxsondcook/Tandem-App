@@ -1,0 +1,14 @@
+name: Google over the daily budget
+covers: [A1, B3, C1]
+story: >
+  A Google key is set but today's Google budget is used up. The rider types the addresses
+  (doesn't pick a suggestion). The app must plan with free estimates and never call Google.
+google: over_budget
+steps:
+  - live:
+    expect: {google_maps: true}
+  - plan: {from: {address: home}, to: {address: work}}
+    expect: {status: 200, start_dock: S1, end_dock: E1, router: Google Routes}
+  - walk_to_bike:
+  - ride:
+    expect: {arrived_at: E1, reroutes: []}

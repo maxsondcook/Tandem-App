@@ -1,0 +1,18 @@
+name: Full docks at work, 9 am
+covers: [K1, C8, C10]
+story: >
+  Morning rush. The dock next to work will almost surely be full when the rider gets there (10%),
+  so the plan sends them to the next one. Ten minutes later every dock near work is filling up,
+  and the plan warns them.
+start_time: "2026-12-08 08:50"
+feed:
+  0: {E1: [19, 1]}
+chances:
+  0: {E1: 10}
+  10: {E1: 5, E2: 30, E3: 40}
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 200, end_dock: E2, chance_open: 100, at_risk: false}
+  - wait: 10
+  - plan: {from: home, to: work}
+    expect: {status: 200, at_risk: true}

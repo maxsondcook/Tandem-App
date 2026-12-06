@@ -1,0 +1,20 @@
+name: Server just started, then restarts mid-ride
+covers: [B6, B8, J5]
+story: >
+  The server has just started and hasn't loaded Citi Bike yet: planning says "try again" (503).
+  A minute later it works. Mid-ride the server restarts; dock checks fail for a minute (the page
+  logs them and keeps riding), then work again. The rider still arrives.
+feed:
+  0: {loaded: false}
+  1: {loaded: true}
+  5: {loaded: false}
+  6: {loaded: true}
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 503}
+  - wait: 1
+  - plan: {from: home, to: work}
+    expect: {status: 200, end_dock: E1}
+  - walk_to_bike:
+  - ride:
+    expect: {check_failures: {at_least: 1}, arrived_at: E1}

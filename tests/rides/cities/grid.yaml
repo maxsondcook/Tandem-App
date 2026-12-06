@@ -1,0 +1,26 @@
+# A small made-up piece of Manhattan for ride tests.
+# "home" is at the south end; "work" is ~1.6 km north (about 9 min by bike, 26 min on foot).
+# Each dock: name, where it is, how many docks it has, and its feed at the start of every ride
+# [bikes, open docks]. Rides only list what is different from this.
+
+docks:
+  # near home (pick-up candidates), nearest first
+  S1: {name: Home Corner,     at: [40.7300, -73.9950], capacity: 20, start: [5, 10]}
+  S2: {name: Home Next Door,  at: [40.7301, -73.9953], capacity: 20, start: [5, 10]}
+  S3: {name: Home Block,      at: [40.7310, -73.9950], capacity: 20, start: [5, 10]}
+  S4: {name: Home Avenue,     at: [40.7322, -73.9935], capacity: 20, start: [5, 10]}
+  S5: {name: Home Far,        at: [40.7335, -73.9950], capacity: 20, start: [5, 10]}
+  # near work (drop-off candidates), nearest first
+  E1: {name: Work Corner,     at: [40.7440, -73.9950], capacity: 20, start: [5, 10]}
+  E2: {name: Work Next,       at: [40.7450, -73.9940], capacity: 20, start: [5, 10]}
+  E3: {name: Work Far,        at: [40.7460, -73.9962], capacity: 20, start: [5, 10]}
+  E4: {name: Work Farther,    at: [40.7478, -73.9950], capacity: 20, start: [5, 10]}
+  # far away, alone, at the edge of the system
+  X1: {name: Edge of the Map, at: [40.7000, -74.0130], capacity: 12, start: [5, 6]}
+
+places:
+  home:      {at: [40.7295, -73.9950], label: 10 Home St}
+  work:      {at: [40.7442, -73.9950], label: 99 Work Ave}
+  coffee:    {at: [40.7306, -73.9950], label: Corner Coffee}       # a 1-minute walk from home
+  gym:       {at: [40.7380, -73.9900], label: Midway Gym}
+  edge:      {at: [40.7003, -74.0128], label: 1 Edge Pier}

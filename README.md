@@ -83,9 +83,9 @@ The live feed is not written to Postgres. The GitHub Actions collector already k
    time the page shows **Just walk**, and suggests it when it's faster.
 
 **Rerouting.** While riding, the app sends its position to `/api/reroute` (every 15 s on the test
-page). The rider is moved when another dock is expected to save at least 0.5 minutes, when their dock's
-% is under 50% and another is faster at all, or when their dock is full or stops taking bikes, so the
-suggestion doesn't flip between two docks that both likely have room.
+page). The rider keeps the dock they are riding to unless it closes, fills or stops reporting; its % drops
+under 50% and another dock is faster on average **and** shows a higher %; or another dock is at least
+0.5 minutes faster and shows at least the same %.
 
 ## API
 

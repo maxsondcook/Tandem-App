@@ -26,7 +26,8 @@ on average.
 Rerouting keeps the rider on the dock they are riding to (user, 2026-12-05: a rider who picks a sure
 dock over a faster, less sure one must not be moved back for time alone). They are moved only when
   * their dock stops taking bikes, stops reporting, or fills up -> the best other dock;
-  * their dock's % drops under AT_RISK -> the best other dock that is faster on average;
+  * their dock's % drops under AT_RISK -> the best other dock that is faster on average AND shows a
+    higher % (user, 2026-12-05: never 0% -> 0% to save seconds);
   * another dock is at least REROUTE_MARGIN_MIN faster on average AND its % (to the nearest 5%, as
     shown) is at least theirs -> the best such dock.
 The margin keeps the suggestion from flipping between two docks that are equally sure.
@@ -351,7 +352,7 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
                     expected_minutes=round(cur.expected, 1))
         mine = _shown(cur.est.chance)
         if cur.est.chance < AT_RISK:
-            better = [o for o in rated[1:] if o.expected < cur.expected]
+            better = [o for o in rated[1:] if o.expected < cur.expected and _shown(o.est.chance) > mine]
         else:
             better = [o for o in rated[1:]
                       if cur.expected - o.expected >= REROUTE_MARGIN_MIN and _shown(o.est.chance) >= mine]

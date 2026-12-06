@@ -13,4 +13,4 @@ steps:
     expect: {status: 200, end_dock: E4, legs: [BICYCLE, WALK]}
   - walk_to_bike:
   - ride:
-    expect: {reroutes: [], warnings: [], arrived_at: E4, room_at_dropoff: true}
+    expect: {reroutes: [], warnings: [], offers: [], arrived_at: E4, room_at_dropoff: true}

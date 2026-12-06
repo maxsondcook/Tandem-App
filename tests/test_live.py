@@ -474,3 +474,25 @@ def test_sure_dock_must_be_50_or_more_and_a_short_walk():
     p = plan_trip(wide_feed(**ALL), StraightLineRouter(), ORIGIN, DEST, NOW,
                   chance_fn=fixed(E1=0.1, E2=0.1, E3=0.1, E4=0.45))
     assert p["sure_end_dock"] is None
+
+
+def test_reroute_moves_the_rider_to_a_sure_dock_when_theirs_is_very_low():
+    # Almost at E1 (0%); E2 and E3 are 0% too and no faster; E4 (100%) is the 4th dock out -> the rider is
+    # moved there by itself: they can't tap the phone on a bike (user, 2026-12-05)
+    at_e1 = (40.7439, -73.9950)
+    r = check_reroute(wide_feed(**ALL), StraightLineRouter(), at_e1, "E1", DEST, NOW,
+                      chance_fn=fixed(E1=0.0, E2=0.0, E3=0.0))
+    assert r["reroute"] is True and "offer" not in r and "warning" not in r
+    assert r["new_end_dock"]["station_id"] == "E4" and r["new_end_dock"]["chance_open"] == 100
+    assert [leg["mode"] for leg in r["route"]] == ["BICYCLE", "WALK"]
+    assert r["reason"].startswith("End Closest dropped to a 0% chance of room. End Farther: 100%, ")
+    assert r["previous"]["station_id"] == "E1"
+
+
+def test_reroute_warns_with_the_percent_only_when_nothing_else():
+    f = make_feed(E1=(5, 0))
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, chance_fn=fixed(E1=0.2))
+    assert r["reroute"] is False and "offer" not in r
+    assert r["warning"] == "Your dock dropped to a 20% chance of room. No other dock nearby; keep going."
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, chance_fn=fixed(E1=0.25))
+    assert "warning" not in r            # 25% is not very low

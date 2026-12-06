@@ -37,6 +37,9 @@ the rider before the ride if possible, always try to give alternatives). "Very l
   * plan: when every nearby drop-off dock is very low, look further out (SURE_SEARCH_DOCKS docks, at most
     SURE_MAX_WALK_MIN on foot to the destination) for the nearest dock at AT_RISK or more, and return it
     as `sure_end_dock`, a choice next to the plan's own pick (which still follows expected time).
+  * mid-ride: when the rider's dock is very low and no dock is faster on average, move them to that
+    surer dock by itself, like any reroute (user, 2026-12-05: a rider on a bike can't tap the phone).
+    Only when there is none: a warning.
 """
 
 from __future__ import annotations
@@ -397,6 +400,18 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
         else:
             better = [o for o in rated[1:]
                       if cur.expected - o.expected >= REROUTE_MARGIN_MIN and _shown(o.est.chance) >= mine]
+        if not better and cur.est.chance < VERY_LOW:
+            skip = set(exclude) | {o.station.station_id for o in rated}
+            sure = _sure_dock(feed, router, position, destination, skip, 0.0, now, chance_fn)
+            if sure is None:
+                return {**keep, "warning": f"Your dock dropped to a {model_v5.label(cur.est.chance)} chance of "
+                                           f"room. No other dock nearby; keep going."}
+            more = round(sure.walk - cur.walk)
+            walking = f"{more} min more walking" if more >= 1 else f"{mins_text(sure.walk)} walk"
+            reason = (f"{current.name} dropped to a {model_v5.label(cur.est.chance)} chance of room. "
+                      f"{sure.station.name}: {model_v5.label(sure.est.chance)}, {walking}.")
+            return {"reroute": True, **_reroute_json(sure, reason, feed, router, position, destination),
+                    "previous": keep}
         if not better:
             return keep
         new = _ranked(better)[0]
@@ -411,16 +426,18 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
         new = _ranked(rated)[0]
         reason = forced
 
+    return {"reroute": True, **_reroute_json(new, reason, feed, router, position, destination), "previous": keep}
+
+
+def _reroute_json(new: _End, reason: str, feed: LiveFeed, router, position: Point, destination: Point) -> dict:
+    """A new drop-off dock with its bike and walk legs (the body of a reroute)."""
+    pt = (new.station.lat, new.station.lon)
     return {
-        "reroute": True,
         "reason": reason,
         "new_end_dock": _end_json(new, feed),
-        "previous": keep,
         "route": [
-            {"mode": "BICYCLE", "minutes": round(new.ride, 1),
-             **router.leg(position, (new.station.lat, new.station.lon), "BICYCLE")},
-            {"mode": "WALK", "minutes": round(new.walk, 1),
-             **router.leg((new.station.lat, new.station.lon), destination, "WALK")},
+            {"mode": "BICYCLE", "minutes": round(new.ride, 1), **router.leg(position, pt, "BICYCLE")},
+            {"mode": "WALK", "minutes": round(new.walk, 1), **router.leg(pt, destination, "WALK")},
         ],
     }
 

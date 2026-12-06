@@ -282,9 +282,11 @@ class Rider:
         return {"bike_at_pickup": bool(ok)}
 
     def do_ride(self, arg) -> dict:
-        """Ride toward the drop-off dock, asking /api/reroute every 15 s like the page does."""
+        """Ride toward the drop-off dock, asking /api/reroute every 15 s like the page does.
+        {take_offer: true}: the rider taps the first surer dock the check offers (it then counts as a reroute)."""
         limit = (arg or {}).get("minutes", math.inf) if isinstance(arg, dict) else math.inf
-        reroutes, reasons, warnings, failures, ridden = [], [], [], 0, 0.0
+        take_offer = isinstance(arg, dict) and arg.get("take_offer") is True
+        reroutes, reasons, warnings, offers, failures, ridden = [], [], [], [], 0, 0.0
         leg_from, leg_minutes, leg_done = self.pos, self.legs[1], 0.0
         while leg_done < leg_minutes - 1e-9 and ridden < limit - 1e-9:
             step = min(CHECK_EVERY_MIN, leg_minutes - leg_done, limit - ridden)
@@ -305,6 +307,12 @@ class Rider:
             r = res.get_json()
             if r.get("warning") and r["warning"] not in warnings:
                 warnings.append(r["warning"])
+            if r.get("offer"):
+                self.check_reroute(r["offer"])
+                if r["offer"]["new_end_dock"]["station_id"] not in offers:
+                    offers.append(r["offer"]["new_end_dock"]["station_id"])
+                if take_offer:
+                    r = {"reroute": True, **r["offer"]}
             if r["reroute"]:
                 self.check_reroute(r)
                 self.end = r["new_end_dock"]
@@ -313,7 +321,8 @@ class Rider:
                 self.legs = [self.legs[0], r["route"][0]["minutes"], r["route"][1]["minutes"]]
                 leg_from, leg_minutes, leg_done = self.pos, max(r["route"][0]["minutes"], 0.01), 0.0
         arrived = leg_done >= leg_minutes - 1e-9
-        facts = {"reroutes": reroutes, "reasons": reasons, "warnings": warnings, "check_failures": failures,
+        facts = {"reroutes": reroutes, "reasons": reasons, "warnings": warnings, "offers": offers,
+                 "check_failures": failures,
                  "arrived_at": self.end["station_id"] if arrived else None}
         if arrived:
             sid = self.end["station_id"]

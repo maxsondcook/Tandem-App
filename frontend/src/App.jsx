@@ -702,6 +702,7 @@ export default function App() {
   function applyReroute(r) {
     const n = nav.current;
     n.atDock = false;
+    n.notice = null;
     setNearDock(null);
     const dock = r.new_end_dock;
     trip.current.end = dock;
@@ -855,7 +856,14 @@ export default function App() {
       if (nav.current !== n) return;
       if (r.reroute) applyReroute(r);
       else {
-        logLine(`Checked ${trip.current.end.name}: ${r.docks_now} open docks. ${r.warning || "Keep going."}`);
+        const note = r.warning || "";
+        logLine(`Checked ${trip.current.end.name}: ${r.docks_now} open docks. ${note || "Keep going."}`);
+        // Very low dock: a banner the first time, and again only when the % (the text) changes.
+        if (note && note !== n.notice) {
+          n.rerouteUntil = performance.now() + 6000;
+          setBanner((b) => ({ ...(b || {}), reroute: true, arrow: "⚠", dist: "Your dock", text: note, then: "" }));
+        }
+        n.notice = note || null;
         if (full) setNearDock("drop");      // nowhere else: let the rider end the ride here
       }
     } catch (err) {

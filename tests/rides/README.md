@@ -66,7 +66,7 @@ steps:
 | `just_walk:` | `status`, `legs`, `minutes` |
 | `wait: 5` | nothing; the clock moves 5 minutes |
 | `walk_to_bike:` | `bike_at_pickup` |
-| `ride:` | `reroutes`, `reasons`, `warnings`, `check_failures`, `arrived_at`, `room_at_dropoff` |
+| `ride:` | `reroutes`, `reasons`, `warnings`, `offers`, `check_failures`, `arrived_at`, `room_at_dropoff` |
 | `walk_to_destination:` | `arrived`, `minute` (minutes since the ride started) |
 | `suggest: wor` | `status`, `count` |
 | `live:` | `with_status`, `google_maps` |

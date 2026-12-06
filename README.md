@@ -89,7 +89,9 @@ under 50% and another dock is faster on average **and** shows a higher %; or ano
 
 **Very low docks (under 25%).** If every dock near the destination is under 25%, the plan also returns
 `sure_end_dock`: the nearest dock at 50% or more (of the 10 nearest, at most a 15-minute walk), shown as a
-choice.
+choice. Mid-ride, if the rider's dock is under 25% and nothing nearby is faster and surer, the rider is
+moved to that dock by itself (they can't tap the phone on a bike); only when there is no such dock does
+the check return a `warning` with the %.
 
 ## API
 

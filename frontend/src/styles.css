@@ -73,3 +73,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 #nav-log { font-size: 0.85rem; padding-left: 1.2rem; }
 #nav-log li.reroute { color: #b42318; font-weight: 600; }
 .speed { font-weight: 400; }
+#at-dock { display: flex; gap: 0.6rem; margin-top: 0.6rem; }
+#at-dock button { flex: 1; padding: 1.1rem; font-size: 1.15rem; font-weight: 600; color: #fff; border: none; border-radius: 12px; }
+#at-dock .ok { background: #0f5132; }
+#at-dock .bad { background: #b42318; }

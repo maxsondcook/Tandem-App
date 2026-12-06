@@ -1,0 +1,12 @@
+{
+  "name": "tandem-e2e",
+  "private": true,
+  "description": "Screen tests: Playwright drives the real page against a fake-world test server (server.py).",
+  "scripts": {
+    "test": "playwright test",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}

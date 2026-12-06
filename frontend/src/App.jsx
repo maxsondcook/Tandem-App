@@ -806,6 +806,7 @@ export default function App() {
         destination: t.destination,
         exclude: n.reported,
         walking: true,
+        end_id: t.end.station_id,     // the drop-off the rider is heading for (maybe picked by hand): kept
       });
       // Skip if the ride ended, the rider reached the dock, or "No bike" already moved them meanwhile.
       if (nav.current !== n || n.i !== 0 || n.atDock || n.busy || trip.current !== t) return;

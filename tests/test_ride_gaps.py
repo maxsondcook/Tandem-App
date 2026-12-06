@@ -331,6 +331,38 @@ def test_walking_check_asks_google_once_for_the_new_plan():
     assert g.calls == one_plan.calls                   # exactly one plan's worth, not two per check
 
 
+# ---- Walking check keeps the rider's drop-off (#3) -------------------------------------------
+# (user, 2026-12-05: a drop-off picked by hand was lost when the walking check switched pick-up.)
+
+
+def test_plan_keeps_a_given_drop_off_dock():
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    free = plan_trip(f, LINE, ORIGIN, DEST, NOW, chance_fn=fixed(E1=0.1), bike_fn=fixed())
+    assert free["end_dock"]["station_id"] == "E2"
+    kept = plan_trip(f, LINE, ORIGIN, DEST, NOW, chance_fn=fixed(E1=0.1), bike_fn=fixed(), end_id="E1")
+    assert kept["end_dock"]["station_id"] == "E1"
+
+
+def test_walking_check_keeps_the_riders_drop_off_when_it_switches():
+    f = make_feed(S1=(0, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    r = recheck_start(f, LINE, SOUTH, "S1", DEST, now=NOW, chance_fn=fixed(E1=0.1), bike_fn=fixed(),
+                      end_id="E1")
+    assert r["reroute"] is True and r["plan"]["start_dock"]["station_id"] == "S2"
+    assert r["plan"]["end_dock"]["station_id"] == "E1"
+
+
+def test_walking_check_endpoint_passes_the_drop_off(client, monkeypatch):
+    seen = {}
+
+    def fake(feed, router, pos, sid, dest, exclude=frozenset(), **kw):
+        seen.update(kw)
+        return {"reroute": False, "station_id": sid}
+    monkeypatch.setattr(main, "recheck_start", fake)
+    res = client.post("/api/reroute-start", json={
+        "position": pt(SOUTH), "station_id": "S1", "destination": pt(DEST), "walking": True, "end_id": "E1"})
+    assert res.status_code == 200 and seen.get("end_id") == "E1"
+
+
 # ---- "Dock is full": the next dock is the one that adds the least time, whatever its % ---------
 # (user, 2026-12-05: no 50% line; was "go to the nearest dock at 50% or more" before that)
 

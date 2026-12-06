@@ -350,7 +350,7 @@ def reroute_pickup():
     """At the pick-up dock, the rider tapped "No bike": {position:{lat,lon}, station_id,
     destination:{lat,lon}, exclude?:[ids]} -> a new plan from where they stand (new pick-up dock with
     bikes, walk to it, best drop-off), never using a reported dock.
-    walking: true -> the check while the rider walks to the dock: keep it unless the drop-off rule says
+    walking: true (+ end_id?: the drop-off to keep) -> the check while the rider walks to the dock: keep it unless the drop-off rule says
     switch ({reroute: false, chance_bike} or the same reroute answer)."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
@@ -364,8 +364,13 @@ def reroute_pickup():
     if (busy := _feed_ready()):
         return busy
     walking = body.get("walking") is True
-    check = recheck_start if walking else reroute_start
-    result = check(feed, get_router(), position, station_id, destination, exclude)
+    if walking:
+        # end_id: the drop-off the rider is heading for; a switch keeps it (user, 2026-12-05).
+        end_id = body.get("end_id")
+        end_id = str(end_id) if isinstance(end_id, (str, int)) and str(end_id) else None
+        result = recheck_start(feed, get_router(), position, station_id, destination, exclude, end_id=end_id)
+    else:
+        result = reroute_start(feed, get_router(), position, station_id, destination, exclude)
     if result.get("reroute"):
         result["plan"]["origin"] = {"lat": position[0], "lon": position[1], "label": None}
         result["plan"]["destination"] = {"lat": destination[0], "lon": destination[1], "label": None}

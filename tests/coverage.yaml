@@ -1,0 +1,29 @@
+# Catalog events (docs/ride-test-roadmap.md) marked "now" that are covered by a unit test rather than a
+# ride or a screen test, or that can't be tested automatically yet (with the reason).
+# tests/test_coverage.py fails if a "now" event is in none of: a ride's `covers`, a screen test's title
+# "[A1 B2]", or this file. Every `tested_by` must name a test that exists.
+
+tested_by:
+  A4: tests/test_suggest.py::test_parse_photon_includes_street_city_and_zip
+  A5: tests/test_suggest.py::test_suggestions_skip_new_jersey
+  A7: tests/rides/test_rules.py::test_get_routes_never_crash_on_junk
+  B3: tests/test_live.py::test_google_router_falls_back_when_over_budget
+  B5: tests/test_edges.py::test_address_services_down_give_a_clear_error_not_a_crash
+  B7: tests/test_edges.py::test_citi_bike_down_keeps_the_last_good_snapshot
+  B9: tests/test_live.py::test_without_bike_model_files_a_bike_now_counts_as_sure
+  B11: tests/test_app.py::test_health_fails_without_database
+  C12: tests/test_live.py::test_plan_offers_just_walk_for_a_short_trip
+  C15: tests/test_live.py::test_just_walk
+  E3: tests/test_ride_gaps.py::test_walking_check_switches_at_once_on_zero_bikes
+  G3: tests/test_live.py::test_reroute_when_a_faster_dock_becomes_as_sure
+  G6: tests/test_live.py::test_reroute_when_a_faster_dock_becomes_as_sure
+  K5: tests/test_edges.py::test_google_budget_starts_over_at_midnight_pacific
+  K9: tests/rides/test_rules.py::test_every_plan_follows_the_rules
+
+not_tested:
+  A12: Speech recognition can't be faked in headless Chromium. Check by hand on a phone.
+  A14: Speech recognition (hearing nothing or the wrong place) cannot be faked headless. Check by hand.
+  A15: Dock names come from Google / Photon results, which every test replaces with fake places.
+  G11: A check arriving while another is in flight is page timing; the page skips a check while one runs
+    (`n.checking`), but no screen test forces the overlap yet.
+  J6: The fake world can't freeze the feed mid-ride yet (needs a `stale` feed option in ride_runner.py).

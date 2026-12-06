@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { drawRoute, moveTracker, removeTracker } from "./map.js";
+import { drawRoute, mapReady, moveTracker, removeTracker } from "./map.js";
 import { applyTranscript, recognitionConstructor, speechRecognitionSupported } from "./speech.js";
 
 const clock = (minutesFromNow) =>
@@ -332,6 +332,36 @@ function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPi
   );
 }
 
+// A ride in progress is saved here so a reload resumes it (J3). Cleared when the ride ends.
+const RIDE_KEY = "tandem.ride";
+const RIDE_MAX_AGE_MS = 3 * 60 * 60 * 1000;   // older than 3 hours: the ride is over, start fresh
+const SAVE_EVERY_MS = 2000;
+
+function saveRide(t, n, speed) {
+  try {
+    localStorage.setItem(RIDE_KEY, JSON.stringify({
+      v: 1,
+      savedAt: Date.now(),
+      speed,
+      trip: { base: t.base, plan: t.plan, end: t.end, destination: t.destination },
+      nav: { legs: n.legs, i: n.i, d: n.d, origin: n.origin, reported: n.reported, answered: n.answered },
+    }));
+  } catch { /* storage full or blocked (private mode): the ride just isn't resumable */ }
+}
+
+function loadRide() {
+  try {
+    const s = JSON.parse(localStorage.getItem(RIDE_KEY) || "null");
+    if (s && s.v === 1 && Date.now() - s.savedAt < RIDE_MAX_AGE_MS && s.nav?.legs?.length) return s;
+  } catch { /* unreadable: ignore */ }
+  clearRide();
+  return null;
+}
+
+function clearRide() {
+  try { localStorage.removeItem(RIDE_KEY); } catch { /* blocked */ }
+}
+
 const dollars = (x) => `$${x.toFixed(2)}`;
 
 // Citi Bike charges per minute past the included ride time (30 min single ride / day pass,
@@ -381,6 +411,7 @@ export default function App() {
   const navEl = useRef(null);
   const recRef = useRef(null);
   const listeningRef = useRef(null);
+  const resumeRef = useRef(null);
   speedRef.current = speed;
 
   function writeSpoken(field, text) {
@@ -510,9 +541,24 @@ export default function App() {
 
   useEffect(() => {
     if (plan && !nav.current) showPlan(plan, trip.current?.end || plan.end_dock);
+    if (plan && resumeRef.current) {
+      const saved = resumeRef.current;
+      resumeRef.current = null;
+      mapReady().then(() => { if (trip.current) startNav(saved); });
+    }
     // Draw once when a plan arrives. Later redraws go through the nav helpers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan]);
+
+  // A reload mid-ride: bring the trip back where it was (J3).
+  useEffect(() => {
+    const saved = loadRide();
+    if (!saved) return;
+    trip.current = { ...saved.trip, routes: {} };
+    resumeRef.current = saved;
+    if (saved.speed) setSpeed(saved.speed);
+    setPlan(saved.trip.plan);
+  }, []);
 
   function locate() {
     setOrigin("Finding you…");
@@ -534,6 +580,7 @@ export default function App() {
   function stopNav() {
     if (nav.current) clearInterval(nav.current.timer);
     nav.current = null;
+    clearRide();
     removeTracker();
     setNavigating(false);
     setNearDock(null);
@@ -636,6 +683,7 @@ export default function App() {
   function finishNav(leg) {
     clearInterval(nav.current.timer);
     nav.current.timer = null;
+    clearRide();
     moveTracker(leg.pts[leg.pts.length - 1], 0, true);
     setArrived(true);
     setBanner({
@@ -675,6 +723,7 @@ export default function App() {
     logLine(`Rerouted: ${r.reason} Now heading to ${dock.name}.`, "reroute");
     redrawNav();
     setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, dock));
+    saveRide(trip.current, n, speedRef.current);
   }
 
   // At the pick-up dock the rider tapped "No bike": never use that dock again this ride, and plan again
@@ -687,6 +736,7 @@ export default function App() {
     if (!n.reported.includes(dock.station_id)) n.reported.push(dock.station_id);
     n.busy = true;
     setNearDock(null);
+    saveRide(t, n, speedRef.current);
     try {
       const r = await post("/api/reroute-start", {
         position: { lat: n.pos[0], lon: n.pos[1] },
@@ -712,7 +762,7 @@ export default function App() {
     }
   }
 
-  // A new pick-up dock after "No bike": new walk, ride and drop-off.
+  // A new pick-up dock after "No bike": new walk, ride and drop-off; save it.
   function applyStartPlan(n, t, r) {
     const p = {
       ...r.plan,
@@ -735,6 +785,7 @@ export default function App() {
     setPlan(p);
     redrawNav();
     setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, p.start_dock, "walking"));
+    saveRide(trip.current, n, speedRef.current);
   }
 
   // At the drop-off dock the rider tapped "Dock is full": reroute now, and never offer it again.
@@ -745,6 +796,7 @@ export default function App() {
     if (!n.reported.includes(id)) n.reported.push(id);
     n.dockFull = true;
     setNearDock(null);
+    saveRide(trip.current, n, speedRef.current);
   }
 
   // "Got a bike" / "End ride": the rider is through this dock; the next leg starts.
@@ -852,37 +904,47 @@ export default function App() {
     if (leg.mode === "BICYCLE" && !n.checking && (now - n.lastCheck > 15000 || n.pretendFull || n.dockFull)) {
       checkDock();
     }
+    if (now - n.lastSave > SAVE_EVERY_MS) {
+      n.lastSave = now;
+      saveRide(trip.current, n, speedRef.current);
+    }
   }
 
-  function startNav() {
+  // saved: a ride brought back from localStorage after a reload.
+  function startNav(saved) {
     const t = trip.current;
     if (!t) return;
     const p = t.plan;
     nav.current = {
-      legs: [
+      legs: saved ? saved.nav.legs : [
         prepLeg(p.route[0], `Pick up a bike at ${p.start_dock.name}`),
         prepLeg(p.route[1], `Dock your bike at ${p.end_dock.name}`),
         prepLeg(p.route[2], `You've arrived at ${p.destination.label || "your destination"}`),
       ],
-      i: 0,
-      d: 0,
+      i: saved ? saved.nav.i : 0,
+      d: saved ? saved.nav.d : 0,
       last: performance.now(),
-      lastCheck: 0,
+      lastCheck: -Infinity,         // a resumed ride checks its drop-off dock straight away
+      lastSave: 0,
       checking: false,
       pretendFull: false,
       dockFull: false,
       atDock: false,
       busy: false,
-      reported: [],                 // station ids tapped "No bike" / "Dock is full"
-      answered: null,
+      reported: saved ? [...(saved.nav.reported || [])] : [],   // station ids tapped "No bike" / "Dock is full"
+      answered: saved ? saved.nav.answered : null,
       rerouteUntil: 0,
-      origin: p.origin,
+      origin: saved ? saved.nav.origin : p.origin,
     };
     setLog([]);
     setNavigating(true);
     setArrived(false);
     setNearDock(null);
-    logLine("Navigation started.");
+    logLine(saved ? "Ride resumed after the page reloaded." : "Navigation started.");
+    if (saved) {
+      redrawNav();
+      setLink(gmapsHref(p.start_dock, t.end));
+    }
     nav.current.timer = setInterval(navTick, 100);
     navTick();
     navEl.current?.scrollIntoView({ behavior: "smooth" });
@@ -1043,7 +1105,7 @@ export default function App() {
             </p>
 
             <div className="row" id="nav-controls">
-              <button type="button" id="start-nav" className="primary" hidden={navigating || walking} onClick={startNav}>
+              <button type="button" id="start-nav" className="primary" hidden={navigating || walking} onClick={() => startNav()}>
                 Start navigation (simulated)
               </button>
               <label className="row speed" hidden={walking}>

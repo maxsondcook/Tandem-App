@@ -4,6 +4,8 @@
 * H2, H3: "Dock is full" at the drop-off dock -> a new drop-off dock right away.
 * The dock the rider reported is never picked again in that ride.
 * C18, G13: a bike leg longer than Citi Bike's included time shows the extra charge (numbers only).
+* J3: reload mid-ride is handled in the page (localStorage); the server side is stateless, so a
+  resumed ride's first dock check must work with only what the page saved.
 """
 
 from functools import partial
@@ -189,3 +191,13 @@ def test_prices_match_citi_bike_pricing_page():
     # citibikenyc.com/pricing, read 2026-12-05. Update both if Citi Bike changes prices.
     assert (planner.PASS_INCLUDED_MIN, planner.PASS_PER_MIN) == (30, 0.41)
     assert (planner.MEMBER_INCLUDED_MIN, planner.MEMBER_PER_MIN) == (45, 0.27)
+
+
+# ---- Reload mid-ride (J3) ---------------------------------------------------------------------
+
+def test_resumed_ride_check_needs_only_what_the_page_saved(client):
+    # After a reload the page has: its position, its drop-off id, the destination and the reported ids.
+    saved = {"position": pt(ORIGIN), "station_id": "E2", "destination": pt(DEST), "exclude": ["E1"]}
+    res = client.post("/api/reroute", json=saved)
+    assert res.status_code == 200
+    assert res.get_json()["station_id"] == "E2"

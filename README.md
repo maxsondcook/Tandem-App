@@ -94,6 +94,19 @@ moved to that dock by itself (they can't tap the phone on a bike); only when the
 the check return a `warning` with the %. After "Dock is full", if every dock nearby is under 50%, the
 rider is sent to that kind of dock too instead of another likely-full one.
 
+**During a ride.** What the rider sees after tapping Start:
+
+- **Walking to the pick-up dock.** Every 30 s the app checks the dock's % again. If another dock is
+  surer and not slower, the walk is redrawn to it.
+- **At the pick-up dock.** Two buttons: "Got a bike" and "No bike". "No bike" makes a new plan from
+  where the rider stands and never sends them back to that dock this ride.
+- **At the drop-off dock.** "End ride" and "Dock is full". "Dock is full" sends them to another dock at
+  once, never back to one they reported.
+- **Overtime fee.** If the bike leg is longer than Citi Bike's included time (30 min for a single ride or
+  day pass, 45 for members), the plan shows the extra minutes and what they cost.
+- **Page reload.** The ride is saved in the browser and carries on after a reload, with the address
+  boxes filled in again.
+
 ## API
 
 | Method | Path | What it does |

@@ -294,3 +294,38 @@ def test_walking_check_endpoint(client, monkeypatch):
     body = res.get_json()
     assert res.status_code == 200 and body["reroute"] is True
     assert body["plan"]["start_dock"]["station_id"] == "S2" and body["plan"]["origin"]["lat"] == SOUTH[0]
+
+
+class CountingRouter(StraightLineRouter):
+    """Stands in for Google: counts every matrix call and leg it is asked for."""
+    name = "counting"
+
+    def __init__(self):
+        self.calls = 0
+
+    def minutes(self, *a, **k):
+        self.calls += 1
+        return super().minutes(*a, **k)
+
+    def leg(self, *a, **k):
+        self.calls += 1
+        return super().leg(*a, **k)
+
+
+def test_walking_check_never_asks_google_when_it_keeps_the_dock():
+    # Every 30 s on the walk: the comparison uses the free estimate, so keeping the dock costs nothing
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    g = CountingRouter()
+    r = recheck_start(f, g, SOUTH, "S1", DEST, now=NOW, chance_fn=fixed(), bike_fn=fixed())
+    assert r["reroute"] is False and g.calls == 0
+
+
+def test_walking_check_asks_google_once_for_the_new_plan():
+    f = make_feed(S1=(0, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    g = CountingRouter()
+    r = recheck_start(f, g, SOUTH, "S1", DEST, now=NOW, chance_fn=fixed(), bike_fn=fixed())
+    assert r["reroute"] is True and r["plan"]["start_dock"]["station_id"] == "S2"
+    assert r["plan"]["router"] == "counting"            # the rider's new legs come from the real router
+    one_plan = CountingRouter()
+    plan_trip(f, one_plan, SOUTH, DEST, NOW, chance_fn=fixed(), bike_fn=fixed(), exclude={"S1"})
+    assert g.calls == one_plan.calls                   # exactly one plan's worth, not two per check

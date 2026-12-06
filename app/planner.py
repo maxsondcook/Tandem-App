@@ -477,7 +477,9 @@ def recheck_start(feed: LiveFeed, router, position: Point, station_id: str, dest
     the drop-off from it)? Same rule as the drop-off check (check_reroute): switch by itself only when
     the dock stops renting or shows 0 bikes, its % drops under 50%, or another plan is at least
     REROUTE_MARGIN_MIN faster on average and its pick-up is at least as sure (nearest 5%).
-    Never switches within START_LOCK_M of the dock; "No bike" at the dock covers that."""
+    Never switches within START_LOCK_M of the dock; "No bike" at the dock covers that.
+    Runs every 30 s on the walk, so the comparison uses the free straight-line estimate; `router`
+    (Google) is asked only for the new plan when it switches (one plan's worth of calls)."""
     now = now or time.time()
     dock, st = feed.stations.get(station_id), feed.status.get(station_id)
     keep = {"reroute": False, "station_id": station_id, "bikes_now": None if st is None else st.bikes}
@@ -494,15 +496,16 @@ def recheck_start(feed: LiveFeed, router, position: Point, station_id: str, dest
     else:
         forced = None
 
-    best = plan_trip(feed, router, position, destination, now, chance_fn, bike_fn,
-                     exclude=skip | {station_id} if forced else skip)
+    line = StraightLineRouter()
+    avoid = skip | {station_id} if forced else skip
+    best = plan_trip(feed, line, position, destination, now, chance_fn, bike_fn, exclude=avoid)
     if "error" in best:
         return {**keep, "warning": f"{forced} No other dock with a bike near you right now."} if forced else keep
     new = best["start_dock"]
     if forced is None:
         if new["station_id"] == station_id:
             return {**keep, "chance_bike": new.get("chance_bike")}
-        cur = plan_trip(feed, router, position, destination, now, chance_fn, bike_fn, exclude=skip,
+        cur = plan_trip(feed, line, position, destination, now, chance_fn, bike_fn, exclude=skip,
                         start_id=station_id)
         if "error" in cur:
             return keep
@@ -519,12 +522,24 @@ def recheck_start(feed: LiveFeed, router, position: Point, station_id: str, dest
         if mine < AT_RISK * 100:
             forced = f"{name}: {mine}% chance of a bike."
         else:
-            return {"reroute": True, "plan": best,
+            plan = _real_plan(feed, router, position, destination, now, chance_fn, bike_fn, avoid, best)
+            new = plan["start_dock"]
+            return {"reroute": True, "plan": plan,
                     "reason": f"{new['name']} is {theirs}% and about {faster:.1f} min faster. Go there instead: "
                               f"{mins_text(new['walk_minutes'])} walk."}
+    plan = _real_plan(feed, router, position, destination, now, chance_fn, bike_fn, avoid, best)
+    new = plan["start_dock"]
     sure = f"{new['chance_bike']}%" if "chance_bike" in new else f"{new['bikes']} bikes now"
-    return {"reroute": True, "plan": best,
+    return {"reroute": True, "plan": plan,
             "reason": f"{forced} Go to {new['name']} instead: {sure}, {mins_text(new['walk_minutes'])} walk."}
+
+
+def _real_plan(feed, router, position, destination, now, chance_fn, bike_fn, avoid, best: dict) -> dict:
+    """The switch the free estimate chose, planned again with `router` (Google) for the rider's real legs,
+    keeping the same pick-up dock. Falls back to the estimate's plan if that fails."""
+    plan = plan_trip(feed, router, position, destination, now, chance_fn, bike_fn, exclude=avoid,
+                     start_id=best["start_dock"]["station_id"])
+    return best if "error" in plan else plan
 
 
 def mins_text(m: float) -> str:

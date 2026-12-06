@@ -860,7 +860,10 @@ export default function App() {
       if (r.reroute) applyReroute(r);
       else {
         const note = r.warning || "";
-        logLine(`Checked ${trip.current.end.name}: ${r.docks_now} open docks. ${note || "Keep going."}`);
+        // Open docks now AND the % when the rider gets there: "0 open" alone next to "Keep going" reads
+        // as a contradiction (the model expects a dock to free up by then).
+        const then = r.chance_open == null ? "" : `, ${r.chance_open}% chance of room when you get there`;
+        logLine(`Checked ${trip.current.end.name}: ${r.docks_now} open now${then}. ${note || "Keep going."}`);
         // Very low dock: a banner the first time, and again only when the % (the text) changes.
         if (note && note !== n.notice) {
           n.rerouteUntil = performance.now() + 6000;

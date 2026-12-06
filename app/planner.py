@@ -432,6 +432,16 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
     else:
         new = _ranked(rated)[0]
         reason = forced
+        if _under(new.est.chance, AT_RISK):
+            # The rider is stuck at a full dock and every nearby one is under 50% too: go to the nearest
+            # dock at 50% or more instead of another likely-full one (2026-12-05, found in the browser:
+            # "Dock is full" sent the rider to a dock with 0 open).
+            skip = set(exclude) | {station_id} | {o.station.station_id for o in rated}
+            sure = _sure_dock(feed, router, position, destination, skip, 0.0, now, chance_fn)
+            if sure is not None:
+                new = sure
+                reason = (f"{forced} The best dock nearby shows {model_v5.label(_ranked(rated)[0].est.chance)}. "
+                          f"{sure.station.name}: {model_v5.label(sure.est.chance)}, {mins_text(sure.walk)} walk.")
 
     return {"reroute": True, **_reroute_json(new, reason, feed, router, position, destination), "previous": keep}
 

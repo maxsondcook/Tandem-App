@@ -329,3 +329,32 @@ def test_walking_check_asks_google_once_for_the_new_plan():
     one_plan = CountingRouter()
     plan_trip(f, one_plan, SOUTH, DEST, NOW, chance_fn=fixed(), bike_fn=fixed(), exclude={"S1"})
     assert g.calls == one_plan.calls                   # exactly one plan's worth, not two per check
+
+
+# ---- "Dock is full" when every nearby dock is under 50% (found in the browser, 2026-12-05) -------
+
+from tests.test_live import ALL, wide_feed  # noqa: E402
+
+
+def test_dock_full_goes_to_a_50_percent_dock_when_nearby_ones_are_low():
+    f = wide_feed(**ALL)
+    at_e1 = (f.stations["E1"].lat, f.stations["E1"].lon)
+    r = check_reroute(f, LINE, at_e1, "E1", DEST, NOW, chance_fn=fixed(E2=0.3, E3=0.3), dock_full=True)
+    assert r["reroute"] is True and r["new_end_dock"]["station_id"] == "E4"
+    assert r["reason"].startswith("End Closest is full. The best dock nearby shows 30%. End Farther: 100%, ")
+    assert "100%" in r["reason"]
+
+
+def test_dock_full_stays_nearby_when_a_nearby_dock_is_50_or_more():
+    f = wide_feed(**ALL)
+    at_e1 = (f.stations["E1"].lat, f.stations["E1"].lon)
+    r = check_reroute(f, LINE, at_e1, "E1", DEST, NOW, chance_fn=fixed(E2=0.5, E3=0.3), dock_full=True)
+    assert r["new_end_dock"]["station_id"] == "E2" and r["reason"] == "End Closest is full."
+
+
+def test_dock_full_keeps_the_best_nearby_when_there_is_no_sure_dock():
+    f = wide_feed(**ALL)
+    at_e1 = (f.stations["E1"].lat, f.stations["E1"].lon)
+    r = check_reroute(f, LINE, at_e1, "E1", DEST, NOW, dock_full=True,
+                      chance_fn=fixed(E2=0.3, E3=0.2, E4=0.1, F1=0.1))
+    assert r["new_end_dock"]["station_id"] == "E2" and r["reason"] == "End Closest is full."

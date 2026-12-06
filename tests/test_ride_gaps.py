@@ -3,15 +3,16 @@
 * F2, F3, E3: "No bike" at the pick-up dock -> a new pick-up dock with bikes, from where the rider stands.
 * H2, H3: "Dock is full" at the drop-off dock -> a new drop-off dock right away.
 * The dock the rider reported is never picked again in that ride.
+* C18, G13: a bike leg longer than Citi Bike's included time shows the extra charge (numbers only).
 """
 
 from functools import partial
 
 import pytest
 
-from app import main
+from app import main, planner
 from app.live import LiveFeed, parse_information
-from app.planner import check_reroute, plan_trip, reroute_start
+from app.planner import check_reroute, plan_trip, reroute_start, ride_fee
 from app.routing import StraightLineRouter
 
 from tests.test_live import DEST, NOW, ORIGIN, fixed, make_feed, status
@@ -152,3 +153,39 @@ def test_reroute_start_waits_for_the_feed(client, monkeypatch):
     res = client.post("/api/reroute-start", json={
         "position": pt(ORIGIN), "station_id": "S1", "destination": pt(DEST)})
     assert res.status_code == 503
+
+
+# ---- Included ride time (C18, G13) -------------------------------------------------------------
+
+def test_no_fee_within_30_minutes():
+    assert ride_fee(12) is None
+    assert ride_fee(30.4) is None          # shown as "30 min"
+
+
+def test_fee_past_30_minutes_is_numbers_only():
+    fee = ride_fee(38)
+    assert fee == {"bike_minutes": 38, "pass_included": 30, "pass_over_minutes": 8, "pass_extra": 3.28,
+                   "member_included": 45, "member_over_minutes": 0, "member_extra": 0.0}
+
+
+def test_fee_past_45_minutes_for_members():
+    fee = ride_fee(50)
+    assert fee["pass_over_minutes"] == 20 and fee["pass_extra"] == pytest.approx(8.2)
+    assert fee["member_over_minutes"] == 5 and fee["member_extra"] == pytest.approx(1.35)
+
+
+def test_plan_and_reroute_carry_the_fee():
+    f = make_feed(S1=(3, 5), E1=(5, 12), E2=(5, 12))
+    plan = plan_trip(f, LINE, ORIGIN, DEST, NOW, **chances())
+    assert "ride_fee" in plan["end_dock"] and plan["end_dock"]["ride_fee"] is None   # short city
+    far = (40.60, -73.995)                     # ~16 km south: a long ride
+    r = check_reroute(f, LINE, far, "E1", DEST, NOW, chance_fn=fixed(), dock_full=True)
+    fee = r["new_end_dock"]["ride_fee"]
+    assert fee and fee["pass_over_minutes"] > 0
+    assert all(isinstance(v, (int, float)) for v in fee.values())
+
+
+def test_prices_match_citi_bike_pricing_page():
+    # citibikenyc.com/pricing, read 2026-12-05. Update both if Citi Bike changes prices.
+    assert (planner.PASS_INCLUDED_MIN, planner.PASS_PER_MIN) == (30, 0.41)
+    assert (planner.MEMBER_INCLUDED_MIN, planner.MEMBER_PER_MIN) == (45, 0.27)

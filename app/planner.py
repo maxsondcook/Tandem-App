@@ -52,6 +52,11 @@ SHORTLIST_STARTS = 2         # start docks sent to Google (each with the END_CAN
 REROUTE_MARGIN_MIN = 0.5     # move the rider only for at least this many expected minutes
 AT_RISK = 0.5                # every candidate under this chance -> warn the rider
 
+# Citi Bike classic-bike ride time and overage, from citibikenyc.com/pricing (read 2026-12-05).
+# No hard cutoff: every minute past the included time is charged. Single ride and day pass share 30 min.
+PASS_INCLUDED_MIN, PASS_PER_MIN = 30, 0.41       # single ride ($4.99) and day pass ($25)
+MEMBER_INCLUDED_MIN, MEMBER_PER_MIN = 45, 0.27   # annual member ($239/yr)
+
 ChanceFn = Callable[[LiveFeed, list, list, float], list]
 
 
@@ -162,9 +167,26 @@ def _dock_json(s: Station, feed: LiveFeed, **extra) -> dict:
             "bikes": st.bikes, "ebikes": st.ebikes, "docks": st.docks, "capacity": s.capacity, **extra}
 
 
+def ride_fee(bike_minutes: float) -> dict | None:
+    """Extra Citi Bike charge for a classic-bike leg longer than the included time, or None.
+
+    Uses the minutes as shown to the rider (whole minutes), so "31 min" is 1 minute over."""
+    shown = round(bike_minutes)
+    if shown <= PASS_INCLUDED_MIN:
+        return None
+    over_pass = shown - PASS_INCLUDED_MIN
+    over_member = max(0, shown - MEMBER_INCLUDED_MIN)
+    return {"bike_minutes": shown,
+            "pass_included": PASS_INCLUDED_MIN, "pass_over_minutes": over_pass,
+            "pass_extra": round(over_pass * PASS_PER_MIN, 2),
+            "member_included": MEMBER_INCLUDED_MIN, "member_over_minutes": over_member,
+            "member_extra": round(over_member * MEMBER_PER_MIN, 2)}
+
+
 def _end_json(e: _End, feed: LiveFeed) -> dict:
     return _dock_json(
         e.station, feed, bike_minutes=round(e.ride, 1), walk_minutes=round(e.walk, 1),
+        ride_fee=ride_fee(e.ride),
         predicted_docks_on_arrival=round(e.est.predicted, 1),
         chance_open=round(e.est.chance * 20) * 5, chance_label=model_v5.label(e.est.chance),
         docks_range=[round(e.est.low), round(e.est.high)], expected_minutes=round(e.expected, 1),

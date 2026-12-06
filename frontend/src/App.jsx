@@ -332,6 +332,23 @@ function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPi
   );
 }
 
+const dollars = (x) => `$${x.toFixed(2)}`;
+
+// Citi Bike charges per minute past the included ride time (30 min single ride / day pass,
+// 45 min members). Numbers only (C18).
+function RideFee({ fee }) {
+  if (!fee) return null;
+  const member = fee.member_over_minutes
+    ? `Members: ${fee.member_over_minutes} min over ${fee.member_included} = ${dollars(fee.member_extra)} extra.`
+    : `Members: ${fee.member_included} min included, $0 extra.`;
+  return (
+    <p id="ride-fee">
+      Bike leg {fee.bike_minutes} min: {fee.pass_over_minutes} min over {fee.pass_included} ={" "}
+      {dollars(fee.pass_extra)} extra on a single ride or day pass. {member}
+    </p>
+  );
+}
+
 export default function App() {
   const [liveStatus, setLiveStatus] = useState("");
   const [origin, setOrigin] = useState("");
@@ -967,6 +984,7 @@ export default function App() {
             <div id="overview" hidden={navigating || walking}>
               <p id="eta">Arrive around {clock(plan.total_minutes)}</p>
               <p id="eta-sub" className="muted">{mins(plan.total_minutes)} total · walk, bike, walk</p>
+              <RideFee fee={end.ride_fee} />
               <ol id="steps">
                 <Step
                   text={`Walk ${mins(plan.start_dock.walk_minutes)} to ${plan.start_dock.name}`}

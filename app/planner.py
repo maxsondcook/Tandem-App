@@ -354,6 +354,28 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
     }
 
 
+def reroute_start(feed: LiveFeed, router, position: Point, station_id: str, destination: Point,
+                  exclude=frozenset(), now: float | None = None, chance_fn: ChanceFn = model_v5.chances,
+                  bike_fn: ChanceFn = model_v5.bike_chances) -> dict:
+    """The rider tapped "No bike" at `station_id`: plan again from where they stand, with that dock (and
+    any reported earlier) left out. Picks a new pick-up dock and the best drop-off from it (user,
+    2026-12-05: re-pick both). Returns {"reroute": True, "reason", "plan": <as plan_trip>} or a warning."""
+    skip = frozenset(exclude) | {station_id}
+    dock = feed.stations.get(station_id)
+    name = dock.name if dock else "Your dock"
+    plan = plan_trip(feed, router, position, destination, now, chance_fn, bike_fn, exclude=skip)
+    if "error" in plan:
+        return {"reroute": False, "station_id": station_id,
+                "warning": f"No bike at {name}, and no other dock with a bike near you right now."}
+    new = plan["start_dock"]
+    reason = f"No bike at {name}. Go to {new['name']}: {new['bikes']} bikes now, {mins_text(new['walk_minutes'])} walk."
+    return {"reroute": True, "reason": reason, "plan": plan}
+
+
+def mins_text(m: float) -> str:
+    return f"{max(1, round(m))} min"
+
+
 def walk_route(router, origin: Point, destination: Point) -> dict:
     """The "just walk" route, fetched only when the rider taps it (one Google call)."""
     minutes = router.minutes([origin], [destination], "WALK")[0][0]

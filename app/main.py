@@ -2,7 +2,7 @@
 
 Serves the built React page and a small sample from the stations table (/api/sample, /api/docks).
 
-Live routes (/api/live, /api/plan, /api/reroute) use the in-memory Citi Bike feed
+Live routes (/api/live, /api/plan, /api/reroute, /api/reroute-start) use the in-memory Citi Bike feed
 (app/live.py), which a background thread keeps current. Set LIVE_FEED=0 to turn it off.
 """
 
@@ -16,7 +16,7 @@ from flask import Flask, jsonify, request, send_from_directory
 
 from app import budget, db
 from app.live import feed
-from app.planner import check_reroute, end_route, plan_trip, walk_route
+from app.planner import check_reroute, end_route, plan_trip, reroute_start, walk_route
 from app.routing import geocode, geocode_place_id, get_router, google_key, meters_between, suggest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -335,6 +335,29 @@ def reroute():
     return jsonify(check_reroute(feed, get_router(), position, station_id, destination,
                                  pretend_full=body.get("pretend_full") is True,
                                  dock_full=body.get("dock_full") is True, exclude=exclude))
+
+
+@app.post("/api/reroute-start")
+def reroute_pickup():
+    """At the pick-up dock, the rider tapped "No bike": {position:{lat,lon}, station_id,
+    destination:{lat,lon}, exclude?:[ids]} -> a new plan from where they stand (new pick-up dock with
+    bikes, walk to it, best drop-off), never using a reported dock."""
+    if _rate_limited():
+        return jsonify(error="Too many requests; wait a minute."), 429
+    body = request.get_json(silent=True) or {}
+    try:
+        position, destination = _point(body.get("position")), _point(body.get("destination"))
+        station_id = str(body["station_id"])
+        exclude = _exclude(body)
+    except (KeyError, TypeError, ValueError) as exc:
+        return jsonify(error=f"Send position, destination and station_id ({exc})."), 400
+    if (busy := _feed_ready()):
+        return busy
+    result = reroute_start(feed, get_router(), position, station_id, destination, exclude)
+    if result.get("reroute"):
+        result["plan"]["origin"] = {"lat": position[0], "lon": position[1], "label": None}
+        result["plan"]["destination"] = {"lat": destination[0], "lon": destination[1], "label": None}
+    return jsonify(result)
 
 
 if __name__ == "__main__":

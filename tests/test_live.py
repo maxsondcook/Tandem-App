@@ -489,6 +489,17 @@ def test_reroute_moves_the_rider_to_a_sure_dock_when_theirs_is_very_low():
     assert r["previous"]["station_id"] == "E1"
 
 
+def test_lines_use_the_percent_the_rider_sees():
+    # 48% shows 50%: not "under 50%", so no "dropped to a 50% chance" message
+    f = make_feed(E1=(5, 12), E2=(5, 12))
+    r = check_reroute(f, StraightLineRouter(), ORIGIN, "E2", DEST, NOW, chance_fn=fixed(E1=0.55, E2=0.48))
+    assert "dropped" not in r.get("reason", "")
+    # 24% shows 25%: not "very low", so no warning
+    r = check_reroute(make_feed(E1=(5, 0)), StraightLineRouter(), ORIGIN, "E1", DEST, NOW,
+                      chance_fn=fixed(E1=0.24))
+    assert "warning" not in r
+
+
 def test_reroute_warns_with_the_percent_only_when_nothing_else():
     f = make_feed(E1=(5, 0))
     r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, chance_fn=fixed(E1=0.2))

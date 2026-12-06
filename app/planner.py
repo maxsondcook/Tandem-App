@@ -40,6 +40,8 @@ the rider before the ride if possible, always try to give alternatives). "Very l
   * mid-ride: when the rider's dock is very low and no dock is faster on average, move them to that
     surer dock by itself, like any reroute (user, 2026-12-05: a rider on a bike can't tap the phone).
     Only when there is none: a warning.
+"Under" a line always means under it as the rider sees it (the % to the nearest 5): 48% shows 50%, so
+it is not under 50% (found by the rule tests, 2026-12-05).
 """
 
 from __future__ import annotations
@@ -231,6 +233,11 @@ def _shown(chance: float) -> int:
     return round(chance * 20)
 
 
+def _under(chance: float, line: float) -> bool:
+    """Under a line (AT_RISK, VERY_LOW) as the rider sees it: 48% shows 50%, so it is not under 50%."""
+    return _shown(chance) < _shown(line)
+
+
 def _ranked(ends: list[_End]) -> list[_End]:
     order = rank([e.expected for e in ends], [e.est.chance for e in ends], [e.walk for e in ends])
     return [ends[i] for i in order]
@@ -252,7 +259,7 @@ def _sure_dock(feed: LiveFeed, router, here: Point, destination: Point, skip, be
     if not near:
         return None
     est = chance_fn(feed, [found[i] for i in near], [before + ride[i] for i in near], now)
-    ok = sorted((walk[i], k) for k, i in enumerate(near) if est[k].chance >= AT_RISK)
+    ok = sorted((walk[i], k) for k, i in enumerate(near) if not _under(est[k].chance, AT_RISK))
     if not ok:
         return None
     k = ok[0][1]
@@ -307,7 +314,7 @@ def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: fl
     expected = rs.cost[i][e] + end.expected
     walk_only = router.minutes([origin], [destination], "WALK")[0][0]
     sure = None
-    if all(x.est.chance < VERY_LOW for x in rated[r]):
+    if all(_under(x.est.chance, VERY_LOW) for x in rated[r]):
         sure = _sure_dock(feed, router, s_pt, destination, set(exclude) | {x.station_id for x in ends},
                           walk1[r], now, chance_fn)
     return {
@@ -321,9 +328,9 @@ def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: fl
         "other_end_docks": [_end_json(x, feed) for x in _ranked(rated[r]) if x is not end],   # best first
         "total_minutes": round(total, 1),
         "expected_minutes": round(expected, 1),
-        "at_risk": all(x.est.chance < AT_RISK for x in rated[r]),
+        "at_risk": all(_under(x.est.chance, AT_RISK) for x in rated[r]),
         "sure_end_dock": None if sure is None else _end_json(sure, feed),   # every nearby dock very low
-        "start_at_risk": rs.est[i].chance < AT_RISK,
+        "start_at_risk": _under(rs.est[i].chance, AT_RISK),
         "just_walk": just_walk(walk_only, expected),
         "router": router.name,
         "feed_age_seconds": None if feed.updated_at is None else round(now - feed.updated_at),
@@ -395,12 +402,12 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
                     chance_open=round(cur.est.chance * 20) * 5, chance_label=model_v5.label(cur.est.chance),
                     expected_minutes=round(cur.expected, 1))
         mine = _shown(cur.est.chance)
-        if cur.est.chance < AT_RISK:
+        if _under(cur.est.chance, AT_RISK):
             better = [o for o in rated[1:] if o.expected < cur.expected and _shown(o.est.chance) > mine]
         else:
             better = [o for o in rated[1:]
                       if cur.expected - o.expected >= REROUTE_MARGIN_MIN and _shown(o.est.chance) >= mine]
-        if not better and cur.est.chance < VERY_LOW:
+        if not better and _under(cur.est.chance, VERY_LOW):
             skip = set(exclude) | {o.station.station_id for o in rated}
             sure = _sure_dock(feed, router, position, destination, skip, 0.0, now, chance_fn)
             if sure is None:
@@ -416,7 +423,7 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
             return keep
         new = _ranked(better)[0]
         saving = cur.expected - new.expected
-        if cur.est.chance < AT_RISK:
+        if _under(cur.est.chance, AT_RISK):
             reason = (f"Your dock dropped to a {model_v5.label(cur.est.chance)} chance of room. "
                       f"{new.station.name} has {model_v5.label(new.est.chance)}.")
         else:

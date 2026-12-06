@@ -97,6 +97,12 @@ def _rate_limited(bucket: str = "api") -> bool:
         return False
 
 
+def _body() -> dict:
+    """The JSON request body as a dict; anything else (a number, a list, bad JSON) counts as empty."""
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
 def _point(obj) -> tuple[float, float]:
     """{lat, lon} -> (lat, lon), validated. Raises ValueError."""
     if not isinstance(obj, dict):
@@ -172,8 +178,10 @@ def config():
 
 @app.get("/api/live")
 def live():
-    """How fresh the in-memory Citi Bike data is."""
-    return jsonify({**feed.summary(), "google_maps": bool(google_key()), "google_budget": budget.summary()})
+    """How fresh the in-memory Citi Bike data is, and which commit is deployed (Railway sets
+    RAILWAY_GIT_COMMIT_SHA), so the after-deploy check (scripts/smoke.py) knows the new version is live."""
+    return jsonify({**feed.summary(), "google_maps": bool(google_key()), "google_budget": budget.summary(),
+                    "version": os.environ.get("RAILWAY_GIT_COMMIT_SHA", "")[:12]})
 
 
 @app.get("/api/live/docks")
@@ -215,7 +223,7 @@ def geocode_address():
     """Address text -> lat/lon (Google Geocoding with a key, else OpenStreetMap)."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
-    address = str((request.get_json(silent=True) or {}).get("address", "")).strip()
+    address = str(_body().get("address", "")).strip()
     if not address or len(address) > 200:
         return jsonify(error="Send an address (up to 200 characters)."), 400
     try:
@@ -247,7 +255,7 @@ def place_details():
     """{place_id} of a picked Google suggestion -> {lat, lon, label, address} (address has the ZIP)."""
     if _rate_limited("suggest"):
         return jsonify(error="Too many requests; wait a minute."), 429
-    place_id = str((request.get_json(silent=True) or {}).get("place_id", "")).strip()
+    place_id = str(_body().get("place_id", "")).strip()
     if not place_id or len(place_id) > 300:
         return jsonify(error="Send a place_id."), 400
     try:
@@ -264,7 +272,7 @@ def plan():
         return jsonify(error="Too many requests; wait a minute."), 429
     if (busy := _feed_ready()):
         return busy
-    body = request.get_json(silent=True) or {}
+    body = _body()
     try:
         origin, origin_label = _place(body.get("origin"))
         destination, dest_label = _place(body.get("destination"))
@@ -288,7 +296,7 @@ def chosen_end_route():
     -> bike and walk legs to it."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
-    body = request.get_json(silent=True) or {}
+    body = _body()
     try:
         start, destination = _point(body.get("start")), _point(body.get("destination"))
         station_id = str(body["station_id"])
@@ -305,7 +313,7 @@ def just_walk_route():
     """The rider chose "just walk": {origin:{lat,lon}, destination:{lat,lon}} -> one walking leg."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
-    body = request.get_json(silent=True) or {}
+    body = _body()
     try:
         origin, destination = _point(body.get("origin")), _point(body.get("destination"))
     except (KeyError, TypeError, ValueError) as exc:
@@ -323,7 +331,7 @@ def reroute():
     exclude: docks the rider reported earlier this ride; never offered again."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
-    body = request.get_json(silent=True) or {}
+    body = _body()
     try:
         position, destination = _point(body.get("position")), _point(body.get("destination"))
         station_id = str(body["station_id"])
@@ -346,7 +354,7 @@ def reroute_pickup():
     switch ({reroute: false, chance_bike} or the same reroute answer)."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
-    body = request.get_json(silent=True) or {}
+    body = _body()
     try:
         position, destination = _point(body.get("position")), _point(body.get("destination"))
         station_id = str(body["station_id"])

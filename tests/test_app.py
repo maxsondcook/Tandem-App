@@ -56,3 +56,10 @@ def test_docks_lists_stations(client, monkeypatch):
     res = client.get("/api/docks")
     assert res.status_code == 200
     assert res.get_json() == rows
+
+
+def test_live_reports_the_deployed_commit(client, monkeypatch):
+    monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "0123456789abcdef0123")
+    assert client.get("/api/live").get_json()["version"] == "0123456789ab"
+    monkeypatch.delenv("RAILWAY_GIT_COMMIT_SHA")
+    assert client.get("/api/live").get_json()["version"] == ""

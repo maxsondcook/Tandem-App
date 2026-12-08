@@ -49,7 +49,7 @@ Today the planner picks docks with travel times only (`computeRouteMatrix`), the
 1. Ask Google for the bike leg with `computeAlternativeRoutes: true`. That returns up to 3 routes in the same call.
 2. Score each route against the road data (below). With cobblestone on, a route that touches cobblestone outside the 40 m dock allowance is thrown out. A route through an active closure is thrown out.
 3. **Fastest:** keep the quickest route left. **Safer roads:** keep the route with the lowest *safety cost* (below), within the 8 min / 40% limit of the quickest.
-4. If every route was thrown out, try once more with a via-point beside the first cobbled or closed stretch, on the nearest parallel street. Then stop (at most 2 Google calls per bike leg) and use the least-bad route with a red note.
+4. If every route was thrown out, try once more with a via-point about 100 m to the side of the first cobbled or closed stretch (the side nearer the straight line between the docks), which pulls the route onto a parallel street. Google's pass-through "via" points work only for driving, so this is a stop-over point; the rider doesn't see it. Then stop (at most 2 Google calls per bike leg) and use the least-bad route (fewest closures, then least cobblestone, then quickest) with a red note.
 5. The ride time shown is the chosen route's own time, not the matrix estimate.
 
 **Known limit (v1):** docks are still chosen before the route, so a dock pair whose only routes are cobbled can still be picked. The red note covers that case. If it happens often, a later version can give the planner a cobblestone penalty per dock pair.
@@ -114,7 +114,9 @@ Each bike leg in the response gets two new fields:
 ```
 
 - `checked: false` means straight lines (over budget or no key): the route could not be checked.
-- `road_notes[].kind` is one of `cobblestone_dock`, `cobblestone` (red: unavoidable), `safer`, `no_safer_route`, `not_checked`.
+- `road_notes[].kind` is one of `cobblestone_dock`, `cobblestone` (red: unavoidable), `closure` (red: unavoidable, "Goes past construction on Hudson Street; the street may be closed."), `safer`, `no_safer_route`, `not_checked`.
+- `minutes` on the bike leg is the chosen route's own ride time. The plan's `total_minutes`, `expected_minutes` and the drop-off dock's `bike_minutes` and fee follow it. The drop-off % stays the one for the estimated arrival.
+- `checked` is also false if the road files in `app/roads/` are missing on the server.
 
 ## Screen
 
@@ -137,19 +139,23 @@ Plan screen, options open:
 └──────────────────────────────────────┘
 ```
 
-## Tests to add (ride-test catalog)
+## Tests (ride-test catalog)
 
-New catalog items, all "now" once this ships:
+Rows added to `docs/ride-test-roadmap.md`. Steps 1 and 2 cover them with unit tests (`tests/test_roads.py`, `tests/test_route_options.py`, listed in `tests/coverage.yaml`); step 3 adds screen tests.
 
-- C-cobble: a trip whose fastest route crosses cobblestone gets a different route with the setting on, and the same route with it off.
-- C-cobble-dock: drop-off at a cobbled dock (Front St & Washington St) shows the "walk your bike" note.
-- C-cobble-none: no clean route: the red note appears.
-- C-safer: Safer roads picks the protected-lane alternative and shows the reason line.
-- C-safer-limit: a safer route over the 8 min / 40% limit falls back to fastest with the note.
-- C-closure: a route through an active closure is never chosen, in either mode.
-- B-budget-roads: over budget, "Route not checked" shows.
-- E-reroute-options: a mid-ride reroute keeps both settings.
-- Settings survive a reload (screen test).
+| ID | What | Status |
+|---|---|---|
+| A22 | Settings survive a reload | PRD (step 3) |
+| B13 | Straight lines: "Route not checked" | now |
+| C21 | Fastest route crosses cobbles: a clean alternative is used | now |
+| C22 | Cobbled dock: "Walk your bike the first/last 40 m" | now |
+| C23 | No clean route even with a via-point: least-bad, red note | now |
+| C24 | Safer roads picks the protected-lane route and says why | now |
+| C25 | Safer route over the 8 min / 40% limit: fastest, with a note | now |
+| C26 | A closed block is never chosen, in either mode | now |
+| C27 | Setting off, Fastest: the same route as before | now |
+| C28 | Bad `route_options` → 400 | now |
+| G14 | Reroutes, "No bike", "Dock is full" and a hand-picked dock keep the settings | now |
 
 Google is faked in tests with recorded alternative routes, so no test calls Google.
 

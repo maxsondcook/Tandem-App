@@ -48,7 +48,7 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from app import model_v5
@@ -199,6 +199,17 @@ def ride_fee(bike_minutes: float) -> dict | None:
             "member_extra": round(over_member * MEMBER_PER_MIN, 2)}
 
 
+def _bike_leg(router, a: Point, b: Point, end: _End) -> tuple[dict, _End]:
+    """The bike leg to `end`'s dock. With route options (app/route_options.py) the leg can come back with
+    its own ride time (the chosen route's); the dock's ride, expected time and fee then follow it.
+    The drop-off % stays the one for the estimated arrival (a few minutes either way barely moves it)."""
+    leg = {"mode": "BICYCLE", "minutes": round(end.ride, 1), **router.leg(a, b, "BICYCLE")}
+    ride = leg["minutes"]
+    if ride != round(end.ride, 1):
+        end = replace(end, ride=ride, expected=end.expected + ride - end.ride)
+    return leg, end
+
+
 def _end_json(e: _End, feed: LiveFeed) -> dict:
     return _dock_json(
         e.station, feed, bike_minutes=round(e.ride, 1), walk_minutes=round(e.walk, 1),
@@ -311,6 +322,7 @@ def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: fl
         return {"error": "The only dock nearby is the same at both ends; this trip is a walk."}
     i, end = short[r], rated[r][e]
     s_pt, e_pt = s_pts[r], (end.station.lat, end.station.lon)
+    bike_leg, end = _bike_leg(router, s_pt, e_pt, end)
     total = walk1[r] + end.ride + end.walk
     expected = rs.cost[i][e] + end.expected
     walk_only = router.minutes([origin], [destination], "WALK")[0][0]
@@ -321,7 +333,7 @@ def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: fl
     return {
         "route": [
             {"mode": "WALK", "minutes": round(walk1[r], 1), **router.leg(origin, s_pt, "WALK")},
-            {"mode": "BICYCLE", "minutes": round(end.ride, 1), **router.leg(s_pt, e_pt, "BICYCLE")},
+            bike_leg,
             {"mode": "WALK", "minutes": round(end.walk, 1), **router.leg(e_pt, destination, "WALK")},
         ],
         "start_dock": _start_json(starts, i, e, rs, walk_all, feed),
@@ -450,11 +462,12 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
 def _reroute_json(new: _End, reason: str, feed: LiveFeed, router, position: Point, destination: Point) -> dict:
     """A new drop-off dock with its bike and walk legs (the body of a reroute)."""
     pt = (new.station.lat, new.station.lon)
+    bike_leg, new = _bike_leg(router, position, pt, new)
     return {
         "reason": reason,
         "new_end_dock": _end_json(new, feed),
         "route": [
-            {"mode": "BICYCLE", "minutes": round(new.ride, 1), **router.leg(position, pt, "BICYCLE")},
+            bike_leg,
             {"mode": "WALK", "minutes": round(new.walk, 1), **router.leg(pt, destination, "WALK")},
         ],
     }

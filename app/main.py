@@ -14,9 +14,10 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
 
-from app import budget, db
+from app import budget, db, roads
 from app.live import feed
 from app.planner import check_reroute, end_route, plan_trip, recheck_start, reroute_start, walk_route
+from app.route_options import OptionsRouter, parse_options
 from app.routing import geocode, geocode_place_id, get_router, google_key, meters_between, suggest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -74,6 +75,7 @@ def docks():
 
 if os.environ.get("LIVE_FEED", "1") == "1":
     feed.start()
+    roads.start_daily_refresh()   # closures, crashes, potholes for route options; ROAD_DATA=0 turns it off
 
 # Routes below may call Google (paid per request), so cap each client.
 # Typing fires a suggestion lookup every few keystrokes, so it gets its own, larger allowance.
@@ -181,6 +183,7 @@ def live():
     """How fresh the in-memory Citi Bike data is, and which commit is deployed (Railway sets
     RAILWAY_GIT_COMMIT_SHA), so the after-deploy check (scripts/smoke.py) knows the new version is live."""
     return jsonify({**feed.summary(), "google_maps": bool(google_key()), "google_budget": budget.summary(),
+                    "roads": roads.roads().summary() if roads._roads is not None else None,
                     "version": os.environ.get("RAILWAY_GIT_COMMIT_SHA", "")[:12]})
 
 
@@ -265,6 +268,16 @@ def place_details():
     return (jsonify(found), 200) if found else (jsonify(error="Couldn't find that place."), 404)
 
 
+def _options_router(body: dict):
+    """The router with the rider's route options (docs/prd-route-options.md) applied to bike legs.
+    ValueError if "route_options" is malformed."""
+    return OptionsRouter(get_router(), parse_options(body.get("route_options")))
+
+
+def _bad_options(exc: ValueError):
+    return jsonify(error=f"Bad route_options: {exc}"), 400
+
+
 @app.post("/api/plan")
 def plan():
     """origin / destination as {address} or {lat, lon} -> start dock, end dock and route."""
@@ -274,6 +287,10 @@ def plan():
         return busy
     body = _body()
     try:
+        router = _options_router(body)
+    except ValueError as exc:
+        return _bad_options(exc)
+    try:
         origin, origin_label = _place(body.get("origin"))
         destination, dest_label = _place(body.get("destination"))
     except PlaceNotFound as exc:
@@ -282,7 +299,7 @@ def plan():
         return jsonify(error=f"Send a start and a destination ({exc})."), 400
     except Exception as exc:
         return jsonify(error=f"Address lookup failed: {exc}"), 502
-    result = plan_trip(feed, get_router(), origin, destination)
+    result = plan_trip(feed, router, origin, destination)
     if "error" in result:
         return jsonify(result), 404
     result["origin"] = {"lat": origin[0], "lon": origin[1], "label": origin_label}
@@ -298,13 +315,17 @@ def chosen_end_route():
         return jsonify(error="Too many requests; wait a minute."), 429
     body = _body()
     try:
+        router = _options_router(body)
+    except ValueError as exc:
+        return _bad_options(exc)
+    try:
         start, destination = _point(body.get("start")), _point(body.get("destination"))
         station_id = str(body["station_id"])
     except (KeyError, TypeError, ValueError) as exc:
         return jsonify(error=f"Send start, destination and station_id ({exc})."), 400
     if (busy := _feed_ready()):
         return busy
-    result = end_route(feed, get_router(), start, station_id, destination)
+    result = end_route(feed, router, start, station_id, destination)
     return jsonify(result), 404 if "error" in result else 200
 
 
@@ -333,6 +354,10 @@ def reroute():
         return jsonify(error="Too many requests; wait a minute."), 429
     body = _body()
     try:
+        router = _options_router(body)
+    except ValueError as exc:
+        return _bad_options(exc)
+    try:
         position, destination = _point(body.get("position")), _point(body.get("destination"))
         station_id = str(body["station_id"])
         exclude = _exclude(body)
@@ -340,7 +365,7 @@ def reroute():
         return jsonify(error=f"Send position, destination and station_id ({exc})."), 400
     if (busy := _feed_ready()):
         return busy
-    return jsonify(check_reroute(feed, get_router(), position, station_id, destination,
+    return jsonify(check_reroute(feed, router, position, station_id, destination,
                                  pretend_full=body.get("pretend_full") is True,
                                  dock_full=body.get("dock_full") is True, exclude=exclude))
 
@@ -356,6 +381,10 @@ def reroute_pickup():
         return jsonify(error="Too many requests; wait a minute."), 429
     body = _body()
     try:
+        router = _options_router(body)
+    except ValueError as exc:
+        return _bad_options(exc)
+    try:
         position, destination = _point(body.get("position")), _point(body.get("destination"))
         station_id = str(body["station_id"])
         exclude = _exclude(body)
@@ -365,7 +394,7 @@ def reroute_pickup():
         return busy
     walking = body.get("walking") is True
     check = recheck_start if walking else reroute_start
-    result = check(feed, get_router(), position, station_id, destination, exclude)
+    result = check(feed, router, position, station_id, destination, exclude)
     if result.get("reroute"):
         result["plan"]["origin"] = {"lat": position[0], "lon": position[1], "label": None}
         result["plan"]["destination"] = {"lat": destination[0], "lon": destination[1], "label": None}

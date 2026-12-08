@@ -48,6 +48,7 @@ change (section K).
 | A19 | Saved places: home/work, signed in or as a guest | PRD |
 | A20 | Plan for later ("leave at 5:30") | PRD |
 | A21 | "Docks near me" with no destination | PRD |
+| A22 | Route options (avoid cobblestone, Fastest / Safer roads) are saved on the phone and survive a reload | PRD (route options, step 3) |
 
 ### B. The state of the system when the rider presses Go
 
@@ -65,6 +66,7 @@ change (section K).
 | B10 | Route rate limit hit (30/min) → 429 | now |
 | B11 | Database down (health check fails; planning still works) | now |
 | B12 | A dock in the status feed isn't in the station list, or the other way round | now |
+| B13 | Straight lines (no key, over budget, Google down): the bike leg says "Route not checked for cobblestone or closures" | now |
 
 ### C. The plan the rider gets back
 
@@ -90,6 +92,14 @@ change (section K).
 | C18 | Trip longer than Citi Bike's included ride time (45 min members / 30 min day pass) | now |
 | C19 | Only e-bikes, or only classic bikes, at the start dock | PRD (e-bike) |
 | C20 | % pins on the map | PRD |
+| C21 | Avoid cobblestone on: the fastest route crosses cobbles, a clean alternative is used | now |
+| C22 | Pick-up or drop-off dock on a cobbled street: allowed, with "Walk your bike the first/last 40 m" | now |
+| C23 | No cobblestone-free route even with a via-point: the least-bad one, with a red note | now |
+| C24 | Safer roads: the protected-lane / fewer-crash route is picked, with one line saying why | now |
+| C25 | Safer roads: the safer route is over the 8 min / 40% limit, so the fastest is used, with a note | now |
+| C26 | A block closed for construction on the ride day is never routed through, in either mode | now |
+| C27 | Avoid cobblestone off, Fastest: the same route as before route options | now |
+| C28 | Bad route_options in a request → 400 | now |
 
 ### D. Choices on the plan, before leaving
 
@@ -144,6 +154,7 @@ change (section K).
 | G11 | A reroute arrives while another check is still in flight | now |
 | G12 | Rider was rerouted, then the original dock becomes better again | now |
 | G13 | Ride passes the included ride time | now (fee note on the plan; no alert mid-ride, user 2026-12-05) |
+| G14 | A mid-ride reroute (or "Dock is full", "No bike", a dock picked by hand) keeps the rider's route options | now |
 
 ### H. At the drop-off dock
 

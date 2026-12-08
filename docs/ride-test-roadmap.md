@@ -48,7 +48,7 @@ change (section K).
 | A19 | Saved places: home/work, signed in or as a guest | PRD |
 | A20 | Plan for later ("leave at 5:30") | PRD |
 | A21 | "Docks near me" with no destination | PRD |
-| A22 | Route options (avoid cobblestone, Fastest / Safer roads) are saved on the phone and survive a reload | PRD (route options, step 3) |
+| A22 | Route options (avoid cobblestone, Fastest / Safer roads) are saved on the phone and survive a reload | now |
 
 ### B. The state of the system when the rider presses Go
 

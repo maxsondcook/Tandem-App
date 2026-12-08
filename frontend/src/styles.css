@@ -80,3 +80,18 @@ button:disabled { opacity: 0.5; cursor: default; }
 #sure-dock { padding: 0.7rem 0.9rem; border-radius: 8px; background: #ecfdf3; color: #0f5132; }
 #sure-dock button { margin-left: 0.3rem; }
 #ride-fee { margin: -0.6rem 0 1rem; padding: 0.5rem 0.8rem; border-radius: 8px; background: #f2f4f7; color: #333; font-size: 0.9rem; }
+
+#route-options { border: 1px solid #d0d5dd; border-radius: 10px; }
+#ro-toggle { display: flex; justify-content: space-between; gap: 0.8rem; width: 100%; border: none; background: none;
+             font-weight: 600; text-align: left; }
+#ro-summary { color: #444; font-weight: 400; font-size: 0.9rem; }
+#ro-panel { display: grid; gap: 0.6rem; padding: 0 0.9rem 0.8rem; }
+#ro-panel .ro-switch { display: flex; align-items: center; gap: 0.5rem; }
+#ro-panel .ro-switch input { width: 1.2rem; height: 1.2rem; }
+#ro-panel .ro-choice { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; }
+#ro-panel .ro-choice span { margin-right: 0.3rem; }
+#ro-panel .ro-choice button.chosen { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+#ro-panel .ro-locked { margin: 0; font-size: 0.85rem; }
+.road-notes { margin: 0.3rem 0; padding-left: 1.1rem; font-size: 0.9rem; color: #333; display: grid; gap: 0.15rem; }
+.road-notes li.bad { color: #b42318; font-weight: 600; }
+#credits { font-size: 0.75rem; }

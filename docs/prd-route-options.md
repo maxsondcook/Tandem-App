@@ -34,12 +34,12 @@ Route options
 - Changing a setting while a plan is on screen re-plans the trip straight away.
 - With "Avoid cobblestone" on, no bike leg on the map runs along a cobbled street, except within 40 m of a cobbled dock, and that step tells the rider to walk the bike.
 - With it off, routes are the same as today's for the same trip (Fastest mode).
-- With "Safer roads", the plan says why under the ride time, in one line, only when the safer route differs from the fastest one: "2 min longer, 1.4 km more protected lane" or "Avoids 3 streets with cyclist crashes".
+- With "Safer roads", the plan says why under the "Bike N min" step, in one line, only when the safer route differs from the fastest one: "2 min longer, 1.4 km more protected lane" or "Avoids 3 streets with cyclist crashes".
 - If the safer route would add more than 8 minutes or 40% to the ride (whichever is smaller), the fastest route is used and the line says "No safer route close enough; showing the fastest."
-- If no cobblestone-free route can be found, the plan uses the best one it has and says so in red under the ride time: "Includes 60 m of cobblestone on Water St." The rider is never sent the wrong way silently.
+- If no cobblestone-free route can be found, the plan uses the best one it has and says so in red under the "Bike N min" step: "Includes 60 m of cobblestone on Water St." The rider is never sent the wrong way silently.
 - When Google is over the daily budget (straight lines only), the plan says "Route not checked for cobblestone or closures." It never claims a straight line is clean.
 - A route never passes through a block with a construction closure in effect at the time the rider will be there.
-- Mid-ride reroutes, "No bike", "Dock is full" and a dock picked by hand all use the same settings.
+- Mid-ride reroutes, "No bike", "Dock is full" and a dock picked by hand all use the same settings. The settings are locked during a ride ("You can change these after this ride."), and a red note on a reroute goes into the ride log.
 - Walking legs are not affected.
 
 ## How a route is picked
@@ -141,11 +141,11 @@ Plan screen, options open:
 
 ## Tests (ride-test catalog)
 
-Rows added to `docs/ride-test-roadmap.md`. Steps 1 and 2 cover them with unit tests (`tests/test_roads.py`, `tests/test_route_options.py`, listed in `tests/coverage.yaml`); step 3 adds screen tests.
+Rows added to `docs/ride-test-roadmap.md`. Unit tests in `tests/test_roads.py` and `tests/test_route_options.py` (listed in `tests/coverage.yaml`); screen tests in `tests/e2e/specs/route-options.spec.js`. The screen-test world has no Google, so its server can fake the notes (`road_notes` in a scenario) and reports the options each bike leg was planned with (`GET /__test/route-options`).
 
 | ID | What | Status |
 |---|---|---|
-| A22 | Settings survive a reload | PRD (step 3) |
+| A22 | Settings survive a reload | now |
 | B13 | Straight lines: "Route not checked" | now |
 | C21 | Fastest route crosses cobbles: a clean alternative is used | now |
 | C22 | Cobbled dock: "Walk your bike the first/last 40 m" | now |

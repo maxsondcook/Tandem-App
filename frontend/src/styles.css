@@ -1088,3 +1088,69 @@ html { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
   }
   .art-bike { stroke-dashoffset: 0; }
 }
+
+/* ---------- Pink mode (hidden: Cmd/Ctrl+Shift+P, see theme.js) ----------
+   A soft pink take on the same system: blush paper, white cards, plum text, a rose bike route. The odds
+   colors keep their meaning (green / amber / red), only softened to sit on pink. Wins over dark mode. */
+
+:root[data-theme="pink"] {
+  color-scheme: light;
+
+  --c-ink: #4a1d33;
+  --c-paper: #fff5f8;
+  --c-fog: #fdeaf0;
+  --c-stone: #f9dce6;
+  --c-hairline: #f4d2dd;
+  --c-seam: #e8b6c7;
+  --c-ultramarine: #e0508f;
+  --c-park: #1d8a62;
+  --c-taxi: #b9761c;
+  --c-signal: #d2344b;
+
+  --surface: #ffffff;
+  --accent-hover: #6a2c4a;
+
+  --btn: #c23f78;
+  --btn-hover: #a8336a;
+  --btn-ink: #ffffff;
+
+  --nav-bg: #4a1d33;
+  --nav-raise: #5e2843;
+  --nav-line: rgba(255, 255, 255, 0.16);
+
+  --map-walk: #b06489;
+
+  --shadow-1: 0 1px 2px rgba(150, 40, 90, 0.08), 0 1px 1px rgba(150, 40, 90, 0.05);
+  --shadow-2: 0 1px 2px rgba(150, 40, 90, 0.06), 0 12px 32px -14px rgba(150, 40, 90, 0.28);
+  --shadow-3: 0 2px 6px rgba(150, 40, 90, 0.08), 0 28px 64px -22px rgba(150, 40, 90, 0.42);
+
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234a1d33' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+:root[data-theme="pink"] .leaflet-tile-pane {
+  filter: grayscale(1) sepia(0.45) hue-rotate(290deg) saturate(1.9) brightness(1.06) contrast(0.88);
+}
+:root[data-theme="pink"] #stop-nav:hover { background: #6a2c4a; }
+
+/* The switch: the new look grows as a circle from the logo (theme.js); the old one stays still under it. */
+::view-transition-old(root),
+::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(root) { z-index: 2; }
+
+/* Browsers without View Transitions: a short color fade. */
+.theme-fade, .theme-fade *, .theme-fade *::before, .theme-fade *::after {
+  transition: background-color 0.45s var(--ease), color 0.45s var(--ease), border-color 0.45s var(--ease),
+    fill 0.45s var(--ease), stroke 0.45s var(--ease) !important;
+}
+
+.theme-note {
+  position: fixed; z-index: 100; left: 50%; bottom: 28px; transform: translateX(-50%);
+  padding: 10px 18px; border-radius: var(--r-pill);
+  background: var(--btn); color: var(--btn-ink); font-size: 14px; font-weight: 600;
+  box-shadow: var(--shadow-3); pointer-events: none;
+  animation: theme-note 1.8s var(--ease-out) forwards;
+}
+@keyframes theme-note {
+  0% { opacity: 0; transform: translate(-50%, 10px) scale(0.96); }
+  12%, 78% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, 4px); }
+}

@@ -4,7 +4,8 @@ import {
   Flag, Footprints, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, RefreshCw, Repeat2, SlidersHorizontal,
   SquareParking, TriangleAlert, Umbrella, Volume2, VolumeX, X,
 } from "lucide-react";
-import { drawRoute, mapAvailable, mapReady, moveTracker, removeTracker } from "./map.js";
+import { drawRoute, mapAvailable, mapReady, moveTracker, refreshMapTheme, removeTracker } from "./map.js";
+import { listenForThemeShortcut } from "./theme.js";
 import { BrandMark, ChanceRing, humanAge, Intro, JourneyBar, ManeuverIcon, PlanSkeleton, Time } from "./ui.jsx";
 import { applyTranscript, recognitionConstructor, speak, speechRecognitionSupported } from "./speech.js";
 import { createGuide, notePosition, routeRerouteLine, routeStartLine } from "./guidance.js";
@@ -696,6 +697,19 @@ export default function App() {
       stopListening();
     }
   }
+
+  // Pink mode (Cmd/Ctrl+Shift+P): recolor the map, and say which look is on for a moment.
+  const [themeNote, setThemeNote] = useState(null);
+  useEffect(() => {
+    let timer;
+    const stop = listenForThemeShortcut((pink) => {
+      refreshMapTheme();
+      setThemeNote({ text: pink ? "Pink mode" : "Classic mode", key: Date.now() });
+      clearTimeout(timer);
+      timer = setTimeout(() => setThemeNote(null), 1800);
+    });
+    return () => { stop(); clearTimeout(timer); };
+  }, []);
 
   useEffect(() => {
     let stop = false;
@@ -1425,6 +1439,9 @@ export default function App() {
 
   return (
     <div className={shell}>
+      {themeNote ? (
+        <div className="theme-note" role="status" key={themeNote.key}>{themeNote.text}</div>
+      ) : null}
       <header className="topbar">
         <h1 className="brand">
           <BrandMark />

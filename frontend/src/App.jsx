@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, CloudSun, CornerDownRight, ExternalLink,
   Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, Plus, RefreshCw,
-  Repeat2, SlidersHorizontal, SquareParking, Trash2, TriangleAlert, Umbrella, Volume2, VolumeX, X,
+  Repeat2, SlidersHorizontal, SquareParking, Trash2, TrendingDown, TriangleAlert, Umbrella, Volume2, VolumeX, X,
 } from "lucide-react";
 import { drawRoute, mapAvailable, mapReady, moveTracker, refreshMapTheme, removeTracker } from "./map.js";
 import { listenForThemeShortcut } from "./theme.js";
@@ -455,6 +455,37 @@ function Step({ mode, verb, place, detail, turns, last, children }) {
   );
 }
 
+// "Filling fast nearby": the dock and its nearest neighbours lost several free docks (or bikes) in the last
+// 15 minutes (app/nearby.py). An early warning the Citi Bike app doesn't give. Facts only, no words for odds.
+function AreaNote({ trend, id }) {
+  if (!trend?.notable) return null;
+  const n = -trend.change;
+  return (
+    <span className="area-note" id={id}>
+      <TrendingDown size={14} aria-hidden="true" />
+      {trend.count === "docks"
+        ? `Filling fast nearby: ${n} fewer free docks in the last ${trend.minutes} min`
+        : `Emptying fast nearby: ${n} fewer bikes in the last ${trend.minutes} min`}
+    </span>
+  );
+}
+
+// "Why this dock?": when the suggested drop-off isn't the one nearest the destination, say what it trades,
+// in minutes and %, e.g. "1 min longer than University Pl, but 100% vs 70% chance of room."
+function whyThisDock(docks, suggestedId) {
+  const s = docks.find((d) => d.station_id === suggestedId);
+  if (!s || docks.length < 2 || s.chance_open == null) return null;
+  const nearest = docks.reduce((a, b) => (b.walk_minutes < a.walk_minutes ? b : a));
+  if (nearest.station_id === s.station_id || nearest.chance_open == null) return null;
+  const diff = (s.bike_minutes + s.walk_minutes) - (nearest.bike_minutes + nearest.walk_minutes);
+  const time = diff >= 0.5 ? `${Math.round(diff)} min longer than ${nearest.name}`
+    : diff <= -0.5 ? `${Math.round(-diff)} min faster than ${nearest.name}`
+      : `About as fast as ${nearest.name}`;
+  if (s.chance_open === nearest.chance_open) return `${time}, same chance of room.`;
+  const odds = `${s.chance_open}% vs ${nearest.chance_open}% chance of room`;
+  return diff >= 0.5 && s.chance_open > nearest.chance_open ? `${time}, but ${odds}.` : `${time}, and ${odds}.`;
+}
+
 // The pick-up dock's % chance that a bike is still there when the rider walks up, and its backup.
 function StartChance({ dock }) {
   if (dock.chance_bike == null) return null;
@@ -464,6 +495,7 @@ function StartChance({ dock }) {
       <span>
         chance a bike is still there when you arrive · expect {dock.bikes_range[0]}–{dock.bikes_range[1]} bikes
         {dock.backup ? <> · Backup: {dock.backup.name}</> : null}
+        <AreaNote trend={dock.area_trend} id="start-area" />
       </span>
     </div>
   );
@@ -511,6 +543,9 @@ function WeatherNote({ weather }) {
 
 // The drop-off docks the planner rated, best expected time first; the suggested one is pre-selected.
 function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPick }) {
+  const why = whyThisDock(docks, suggestedId);
+  // Nearby docks share neighbours, so the area note is shown once, for the dock the rider has chosen.
+  const chosenTrend = docks.find((d) => d.station_id === chosenId)?.area_trend;
   return (
     <div id="dock-picker" role="radiogroup" aria-label="Choose your drop-off dock">
       {docks.map((d) => {
@@ -540,6 +575,13 @@ function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPi
           </button>
         );
       })}
+      <AreaNote trend={chosenTrend} id="end-area" />
+      {why ? (
+        <p id="why-dock">
+          <Info size={15} aria-hidden="true" />
+          <span><strong>Why this dock?</strong> {why}</span>
+        </p>
+      ) : null}
       <p className="dock-note">% chance of room when you get there. Arrival times assume the dock has room.</p>
     </div>
   );

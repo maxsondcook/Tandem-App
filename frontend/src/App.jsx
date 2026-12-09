@@ -889,7 +889,8 @@ export default function App() {
     saveRide(trip.current, n, speedRef.current);
   }
 
-  // While walking to the pick-up dock: every 30 s, keep it or switch (same rule as the drop-off check).
+  // While walking to the pick-up dock: every 30 s, keep it or switch (same rule as the drop-off check;
+  // a switch for time alone is confirmed with Google, and the drop-off is kept).
   async function checkStart() {
     const n = nav.current;
     const t = trip.current;
@@ -902,6 +903,7 @@ export default function App() {
         destination: t.destination,
         exclude: n.reported,
         walking: true,
+        end_id: t.end.station_id,     // the drop-off the rider is heading for (maybe picked by hand): kept
       });
       // Skip if the ride ended, the rider reached the dock, or "No bike" already moved them meanwhile.
       if (nav.current !== n || n.i !== 0 || n.atDock || n.busy || trip.current !== t) return;
@@ -957,7 +959,10 @@ export default function App() {
       if (r.reroute) applyReroute(r);
       else {
         const note = r.warning || "";
-        logLine(`Checked ${trip.current.end.name}: ${r.docks_now} open docks. ${note || "Keep going."}`);
+        // Open docks now AND the % when the rider gets there: "0 open" alone next to "Keep going" reads
+        // as a contradiction (the model expects a dock to free up by then).
+        const then = r.chance_open == null ? "" : `, ${r.chance_open}% chance of room when you get there`;
+        logLine(`Checked ${trip.current.end.name}: ${r.docks_now} open now${then}. ${note || "Keep going."}`);
         // Very low dock: a banner the first time, and again only when the % (the text) changes.
         if (note && note !== n.notice) {
           n.rerouteUntil = performance.now() + 6000;

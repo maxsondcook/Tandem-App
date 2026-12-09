@@ -1154,3 +1154,10 @@ html { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
   12%, 78% { opacity: 1; transform: translate(-50%, 0) scale(1); }
   100% { opacity: 0; transform: translate(-50%, 4px); }
 }
+
+/* "Was there room?" at the end of a real (GPS) ride (app/checkins.py) */
+.checkin { display: grid; gap: 12px; margin-top: 12px; }
+.checkin-copy { display: grid; gap: 2px; }
+.checkin-copy strong { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
+.checkin-copy span { font-size: 13px; color: var(--ink-2); }
+.checkin-actions { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; }

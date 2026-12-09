@@ -39,6 +39,31 @@ async function post(url, body) {
   return data;
 }
 
+// "Was it there?": one answer, next to the % the app showed (app/checkins.py). Fire and forget: a rider is
+// never held up or shown an error because a check-in didn't save.
+function checkIn(answer) {
+  fetch("/api/checkin", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(answer),
+  }).catch(() => {});
+}
+
+// The answer for the dock the rider is at, from the trip: its %, and how far ahead the % was for.
+function dockAnswer(t, kind, outcome, simulated) {
+  const start = t.plan.start_dock;
+  const shown = kind === "pick" ? start.chance_bike : t.end.chance_open;
+  const ahead = kind === "pick" ? start.walk_minutes : start.walk_minutes + t.end.bike_minutes;
+  return {
+    kind,
+    outcome,
+    simulated,
+    station_id: kind === "pick" ? start.station_id : t.end.station_id,
+    shown_pct: shown ?? null,
+    minutes_ahead: ahead == null ? null : Math.min(240, Math.max(0, ahead)),
+  };
+}
+
 function loadAudio() {
   try {
     const saved = localStorage.getItem("tandem-audio");
@@ -570,6 +595,8 @@ export default function App() {
   const [audioOn, setAudioOn] = useState(loadAudio);
   const [lastLine, setLastLine] = useState("");
   const [dockArrived, setDockArrived] = useState(false);
+  const [checkedIn, setCheckedIn] = useState(false);   // a real ride's drop-off question answered (or skipped)
+  useEffect(() => { if (!dockArrived) setCheckedIn(false); }, [dockArrived]);
   const [speechOk, setSpeechOk] = useState(speechRecognitionSupported);
   const [listening, setListening] = useState(null);
   const [spoken, setSpoken] = useState({ origin: 0, destination: 0 });
@@ -924,6 +951,7 @@ export default function App() {
         destination: { lat: p.destination.lat, lon: p.destination.lon },
         routes: { [p.end_dock.station_id]: p.route.slice(1) },
         fields: { origin, destination },   // the address boxes as typed, refilled after a reload
+        plannedAt: Date.now(),             // for a real ride's check-in: how many minutes ahead the % was
       };
       guideRef.current = createGuide(p.route?.[1], p.end_dock);
       setDockArrived(false);
@@ -1077,6 +1105,7 @@ export default function App() {
     const t = trip.current;
     if (!n || !t || n.busy) return;
     const dock = t.plan.start_dock;
+    checkIn(dockAnswer(t, "pick", "no", true));
     if (!n.reported.includes(dock.station_id)) n.reported.push(dock.station_id);
     n.busy = true;
     setNearDock(null);
@@ -1167,6 +1196,7 @@ export default function App() {
   function dockFull() {
     const n = nav.current;
     if (!n || n.busy) return;
+    checkIn(dockAnswer(trip.current, "drop", "no", true));
     const id = trip.current.end.station_id;
     if (!n.reported.includes(id)) n.reported.push(id);
     n.dockFull = true;
@@ -1178,6 +1208,7 @@ export default function App() {
   function dockDone() {
     const n = nav.current;
     if (!n) return;
+    checkIn(dockAnswer(trip.current, n.i === 0 ? "pick" : "drop", "yes", true));
     n.answered = n.i === 0 ? trip.current.plan.start_dock.station_id : trip.current.end.station_id;
     n.atDock = false;
     n.d = n.legs[n.i].total;
@@ -1639,6 +1670,34 @@ export default function App() {
                   ) : null}
                 </div>
               </div>
+
+              {dockArrived && !navigating && !checkedIn && trip.current?.end ? (
+                <div id="checkin" className="checkin card" role="group" aria-labelledby="checkin-title">
+                  <div className="checkin-copy">
+                    <strong id="checkin-title">Was there room at {trip.current.end.name}?</strong>
+                    <span>One tap helps us check our % against real rides.</span>
+                  </div>
+                  <div className="checkin-actions">
+                    {[["yes", "Yes"], ["no", "No"]].map(([outcome, label]) => (
+                      <button
+                        key={outcome}
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => {
+                          const t = trip.current;
+                          const a = dockAnswer(t, "drop", outcome, false);
+                          const ahead = t.plannedAt ? (Date.now() - t.plannedAt) / 60000 : a.minutes_ahead;
+                          checkIn({ ...a, minutes_ahead: ahead == null ? null : Math.min(240, Math.max(0, ahead)) });
+                          setCheckedIn(true);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    <button type="button" className="btn btn-ghost" onClick={() => setCheckedIn(true)}>Skip</button>
+                  </div>
+                </div>
+              ) : null}
 
               {navigating && rerouteCard ? (
                 <div id="reroute-card" className="reroute-card" role="alert" key={`${rerouteCard.kind}-${rerouteCard.name}`}>

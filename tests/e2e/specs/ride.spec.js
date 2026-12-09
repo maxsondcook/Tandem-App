@@ -117,6 +117,27 @@ test("dock is full at the drop-off: one tap, sent to another dock [H2]", async (
   await expect(log(page)).not.toContainText("Now heading to Work Corner");
 });
 
+test("a reroute shows a card the rider can't miss, until Got it [G15]", async ({ page }) => {
+  await page.goto("/");
+  await planTrip(page);
+  await startNav(page);
+  await runUntil(page, atDock(page, "Got a bike"));
+  await atDock(page, "Got a bike").click();
+  await expect(page.locator("#reroute-card")).toBeHidden();   // no reroute yet, no card
+  await runUntil(page, atDock(page, "Dock is full"));
+  await atDock(page, "Dock is full").click();
+  const card = page.locator("#reroute-card");
+  await runUntil(page, card, { ms: 3000 });
+  await expect(card).toContainText("New drop-off dock");
+  await expect(page.locator("#reroute-dock")).not.toHaveText("Work Corner");
+  await expect(card).toContainText("%");
+  await run(page, 10_000);                                    // it stays: no timer hides it
+  await expect(card).toBeVisible();
+  await page.click("#reroute-ok");
+  await expect(card).toBeHidden();
+  await expectNoWords(page);
+});
+
 test("no bike at the pick-up: one tap, sent to another dock [F2 F3]", async ({ page }) => {
   await page.goto("/");
   await planTrip(page);
@@ -139,6 +160,25 @@ test("reload mid-ride: the ride comes back where it was [J3]", async ({ page }) 
   await runUntil(page, log(page).getByText("Ride resumed after the page reloaded."));
   await expect(page.locator("#nav-leg")).toContainText("Biking");
   await runUntil(page, atDock(page, "End ride"));
+});
+
+test("end after a reroute: the plan on screen matches its own route again [J9]", async ({ page }) => {
+  await page.goto("/");
+  await planTrip(page);
+  // The steps as text, without clock times (those move on while the ride runs).
+  const steps = async () => (await page.locator("#steps").innerText()).replace(/\d{1,2}:\d{2}\s?[AP]M/g, "");
+  const planned = await steps();
+  await startNav(page);
+  await runUntil(page, atDock(page, "Got a bike"));
+  await atDock(page, "Got a bike").click();
+  await runUntil(page, atDock(page, "Dock is full"));
+  await atDock(page, "Dock is full").click();
+  await runUntil(page, log(page).getByText(/Rerouted/), { ms: 3000 });
+  await page.click("#stop-nav");
+  await expect(page.locator("#nav")).toBeHidden();
+  // The bike step, the chosen dock card and the turns all describe the same trip as before the ride,
+  // not a mix of the planned route and the mid-ride reroute (bug seen on the live site, 2026-12-09).
+  expect(await steps()).toBe(planned);
 });
 
 test("end mid-ride, then plan a new trip [J1 J2 D9 I2]", async ({ page }) => {

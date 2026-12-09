@@ -810,6 +810,29 @@ label.ro-row { cursor: pointer; }
 .sim .speed { height: 36px; border-radius: 10px; }
 .sim .speed select { font-size: 13.5px; }
 
+/* ---------- Reroute card: the one moment the rider must not miss ---------- */
+
+.reroute-card {
+  margin-top: 12px; padding: 16px; display: grid; gap: 12px;
+  border-radius: var(--r-lg); background: var(--surface); color: var(--ink);
+  border: 2px solid var(--poor); box-shadow: var(--shadow-3);
+  animation: reroute-in 0.45s var(--spring);
+}
+.reroute-card-head {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+}
+.reroute-card-head svg { color: var(--poor); }
+.reroute-card-main { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.reroute-card-copy { min-width: 0; display: grid; gap: 4px; }
+#reroute-dock { font-size: 22px; font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; }
+.reroute-card-copy p { font-size: 14px; }
+#reroute-ok { width: 100%; min-height: 48px; }
+@keyframes reroute-in {
+  0% { opacity: 0; transform: translateY(-8px) scale(0.96); }
+  100% { opacity: 1; transform: none; }
+}
+
 /* ---------- Turn-by-turn card ---------- */
 
 #nav {

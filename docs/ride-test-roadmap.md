@@ -155,6 +155,7 @@ change (section K).
 | G12 | Rider was rerouted, then the original dock becomes better again | now |
 | G13 | Ride passes the included ride time | now (fee note on the plan; no alert mid-ride, user 2026-12-05) |
 | G14 | A mid-ride reroute (or "Dock is full", "No bike", a dock picked by hand) keeps the rider's route options | now |
+| G15 | A reroute shows a large card with the new dock and its %, and vibrates where the phone can, until the rider taps "Got it" | now |
 
 ### H. At the drop-off dock
 
@@ -184,6 +185,7 @@ change (section K).
 | J6 | Live feed goes stale mid-ride | now |
 | J7 | Rate limit hit mid-ride | now |
 | J8 | App in the background / screen locked | PRD (hands-free) |
+| J9 | Rider presses End after a mid-ride reroute (the plan goes back to the trip as planned) | now |
 
 ### K. Time and place
 

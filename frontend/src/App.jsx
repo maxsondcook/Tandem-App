@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, CloudSun, CornerDownRight, ExternalLink,
-  Flag, Footprints, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, Repeat2, SlidersHorizontal,
+  Flag, Footprints, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, RefreshCw, Repeat2, SlidersHorizontal,
   SquareParking, TriangleAlert, Umbrella, Volume2, VolumeX, X,
 } from "lucide-react";
 import { drawRoute, mapAvailable, mapReady, moveTracker, removeTracker } from "./map.js";
@@ -562,6 +562,7 @@ export default function App() {
   const [nearDock, setNearDock] = useState(null);     // "pick" | "drop": rider is at a dock, show the buttons
   const [arrived, setArrived] = useState(false);
   const [banner, setBanner] = useState(null);
+  const [rerouteCard, setRerouteCard] = useState(null);   // a reroute the rider must not miss, until "Got it"
   const [log, setLog] = useState([]);
   const [speed, setSpeed] = useState("30");
   const [link, setLink] = useState("#");
@@ -861,7 +862,12 @@ export default function App() {
     setArrived(false);
     setDockArrived(false);
     setBanner(null);
+    setRerouteCard(null);
     setLastLine("");
+    // A mid-ride reroute changed only the dock the rider was heading to (its time was from where they
+    // were then). Back on the plan, show the trip as planned again, so the dock, its bike time and the
+    // turns all match.
+    if (trip.current?.plan) trip.current.end = trip.current.plan.end_dock;
     if (trip.current?.plan?.route?.[1]) {
       guideRef.current = createGuide(trip.current.plan.route[1], trip.current.end);
     }
@@ -986,6 +992,7 @@ export default function App() {
     clearRide();
     moveTracker(leg.pts[leg.pts.length - 1], 0, true);
     setArrived(true);
+    setRerouteCard(null);
     setBanner({
       reroute: false,
       arrow: "arrive",
@@ -997,6 +1004,19 @@ export default function App() {
       leg: "",
       progress: 1,
     });
+  }
+
+  // A reroute is the moment Tandem earns its keep, so it gets a card the rider can't miss (not just a
+  // log line), and a buzz on phones that can vibrate. It stays until the rider taps "Got it".
+  function showRerouteCard(kind, dock, reason) {
+    setRerouteCard({
+      kind,
+      name: dock.name,
+      pct: kind === "pick" ? dock.chance_bike : dock.chance_open,
+      label: dock.chance_label,
+      reason,
+    });
+    try { navigator.vibrate?.([180, 90, 180]); } catch { /* not allowed here: the card is enough */ }
   }
 
   function applyReroute(r) {
@@ -1024,6 +1044,7 @@ export default function App() {
       then: "",
     }));
     logLine(`Rerouted: ${r.reason} Now heading to ${dock.name}.`, "reroute");
+    showRerouteCard("drop", dock, r.reason);
     logRedNotes(r.route[0]);
     redrawNav();
     setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, dock));
@@ -1093,6 +1114,7 @@ export default function App() {
     n.rerouteUntil = performance.now() + 3500;
     setBanner((b) => ({ ...(b || {}), reroute: true, arrow: "reroute", dist: "Rerouting", text: r.reason, then: "" }));
     logLine(`Rerouted: ${r.reason}`, "reroute");
+    showRerouteCard("pick", p.start_dock, r.reason);
     logRedNotes(p.route[1]);
     setPlan(p);
     redrawNav();
@@ -1600,6 +1622,27 @@ export default function App() {
                   ) : null}
                 </div>
               </div>
+
+              {navigating && rerouteCard ? (
+                <div id="reroute-card" className="reroute-card" role="alert" key={`${rerouteCard.kind}-${rerouteCard.name}`}>
+                  <div className="reroute-card-head">
+                    <RefreshCw size={16} aria-hidden="true" />
+                    {rerouteCard.kind === "pick" ? "New pick-up dock" : "New drop-off dock"}
+                  </div>
+                  <div className="reroute-card-main">
+                    <div className="reroute-card-copy">
+                      <strong id="reroute-dock">{rerouteCard.name}</strong>
+                      <p>{rerouteCard.reason}</p>
+                    </div>
+                    {rerouteCard.pct != null ? (
+                      <ChanceRing pct={rerouteCard.pct} label={rerouteCard.label} size={52} />
+                    ) : null}
+                  </div>
+                  <button type="button" id="reroute-ok" className="btn btn-primary" onClick={() => setRerouteCard(null)}>
+                    Got it
+                  </button>
+                </div>
+              ) : null}
 
               {!navigating && lastLine ? (
                 <div className="voice-strip">

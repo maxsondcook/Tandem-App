@@ -382,6 +382,26 @@ svg { flex: none; }
 
 .search-cta { padding: 6px 0 0; }
 
+/* Saved Home: a one-tap destination kept only on this device. */
+.home-shortcut {
+  display: flex; align-items: center; gap: 8px; min-height: 46px; margin: 2px 0 0; padding: 5px 10px 5px 12px;
+  border-top: 1px solid var(--line);
+}
+.home-button, .home-update {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px;
+  padding: 0 11px; border: 0; border-radius: 10px; background: transparent;
+  color: var(--ink); font-size: 13.5px; font-weight: 600;
+  transition: background-color 0.18s var(--ease), opacity 0.18s var(--ease), transform 0.18s var(--ease);
+}
+.home-button:hover:not(:disabled), .home-update:hover { background: var(--surface-2); }
+.home-button:active:not(:disabled), .home-update:active { transform: scale(0.98); }
+.home-button:disabled { cursor: default; opacity: 0.45; }
+.home-update { color: var(--ink-2); font-weight: 500; }
+.home-notice {
+  min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink-3); font-size: 12px;
+}
+
 /* Route options (Alex's PR #2): a row in the search card that opens to a switch and a two-way choice */
 #route-options { margin: 2px 0 0; border-top: 1px solid var(--line); }
 #ro-toggle {
@@ -435,6 +455,8 @@ label.ro-row { cursor: pointer; }
 .ro-locked { display: flex; align-items: center; gap: 6px; margin: 2px 8px 0; font-size: 12.5px; color: var(--ink); }
 
 @media (max-width: 400px) {
+  .home-shortcut { flex-wrap: wrap; }
+  .home-notice { order: 3; width: 100%; margin: -2px 0 2px 34px; }
   #ro-toggle { grid-template-columns: 16px minmax(0, 1fr) 16px; }
   #ro-summary { grid-column: 2; grid-row: 2; justify-self: start; }
   .ro-chevron { grid-column: 3; grid-row: 1; }

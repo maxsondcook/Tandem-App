@@ -1,7 +1,24 @@
 // What the plan screen shows when the world isn't perfect.
-import { expect, expectNoWords, planTrip, scenario, test } from "./helpers.js";
+import { expect, expectNoWords, pickPlace, planTrip, scenario, test } from "./helpers.js";
 
 test.beforeEach(async ({ request }) => scenario(request));
+
+test("save a Home destination and fill it again after reload [A2]", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#save-home")).toBeDisabled();
+
+  await pickPlace(page, "to", "10 Home");
+  const saved = await page.locator("#d-addr").inputValue();
+  await page.click("#save-home");
+  await expect(page.locator("#home-shortcut")).toHaveText("To home");
+  await expect(page.locator(".home-notice")).toHaveText("Home saved on this device.");
+
+  await page.reload();
+  await page.locator("#d-addr").fill("");
+  await page.click("#home-shortcut");
+  await expect(page.locator("#d-addr")).toHaveValue(saved);
+  await expect(page.locator(".home-notice")).toHaveText("Home filled in.");
+});
 
 test("every drop-off dock under 50%: heads-up, plain % only [C10 C17]", async ({ page, request }) => {
   await scenario(request, { chances: { 0: { E1: 10, E2: 20, E3: 30, E4: 10 } } });

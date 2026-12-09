@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, CloudSun, CornerDownRight, ExternalLink,
-  Flag, Footprints, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, RefreshCw, Repeat2, SlidersHorizontal,
+  Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, RefreshCw, Repeat2, SlidersHorizontal,
   SquareParking, TriangleAlert, Umbrella, Volume2, VolumeX, X,
 } from "lucide-react";
 import { drawRoute, mapAvailable, mapReady, moveTracker, refreshMapTheme, removeTracker } from "./map.js";
@@ -66,6 +66,27 @@ function loadOptions() {
 
 function saveOptions(o) {
   try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(o)); } catch { /* blocked: this visit only */ }
+}
+
+// A saved destination stays on this device. Keep the resolved place/coordinates with its label so
+// "To home" does not have to geocode the address again.
+const HOME_KEY = "tandem.home";
+
+function loadHome() {
+  try {
+    const home = JSON.parse(localStorage.getItem(HOME_KEY) || "null");
+    if (home?.v === 1 && typeof home.label === "string" && home.label.trim()) return home;
+  } catch { /* unreadable or blocked: start without a saved home */ }
+  return null;
+}
+
+function saveHome(home) {
+  try {
+    localStorage.setItem(HOME_KEY, JSON.stringify(home));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const optionsSummary = (o) =>
@@ -578,6 +599,8 @@ export default function App() {
   const [loadingWalk, setLoadingWalk] = useState(false);
   const [mapStatus, setMapStatus] = useState("loading");
   const [routeOptions, setRouteOptions] = useState(loadOptions);
+  const [home, setHome] = useState(loadHome);
+  const [homeNotice, setHomeNotice] = useState("");
 
   const here = useRef(null);
   const originPicked = useRef(null);
@@ -864,6 +887,29 @@ export default function App() {
     setDestination(fromText === "Finding you…" ? "" : fromText);
     originPicked.current = to && (to.place_id || to.lat != null) ? to : null;
     destPicked.current = from && (from.place_id || from.lat != null) ? from : null;
+  }
+
+  function rememberHome() {
+    const label = destination.trim();
+    if (!label) return;
+    const next = {
+      v: 1,
+      label,
+      place: destPicked.current && (destPicked.current.place_id || destPicked.current.lat != null)
+        ? { ...destPicked.current }
+        : { address: label },
+    };
+    const persisted = saveHome(next);
+    setHome(next);
+    setHomeNotice(persisted ? "Home saved on this device." : "Home saved for this visit.");
+  }
+
+  function goHome() {
+    if (!home) return;
+    setDestination(home.label);
+    destPicked.current = home.place ? { ...home.place } : { address: home.label };
+    setError("");
+    setHomeNotice("Home filled in.");
   }
 
   function stopNav() {
@@ -1537,7 +1583,10 @@ export default function App() {
                   <AddressField
                     id="d-addr"
                     value={destination}
-                    onValue={setDestination}
+                    onValue={(value) => {
+                      setDestination(value);
+                      setHomeNotice("");
+                    }}
                     pickedRef={destPicked}
                     placeholder="Where are you going?"
                     required
@@ -1560,6 +1609,33 @@ export default function App() {
                   ) : null}
                 </div>
               </div>
+            </div>
+            <div className="home-shortcut">
+              {home ? (
+                <>
+                  <button type="button" id="home-shortcut" className="home-button" onClick={goHome}>
+                    <House size={16} aria-hidden="true" />
+                    To home
+                  </button>
+                  {destination.trim() && destination.trim() !== home.label ? (
+                    <button type="button" id="save-home" className="home-update" onClick={rememberHome}>
+                      Update home
+                    </button>
+                  ) : null}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  id="save-home"
+                  className="home-button"
+                  disabled={!destination.trim()}
+                  onClick={rememberHome}
+                >
+                  <House size={16} aria-hidden="true" />
+                  Save destination as home
+                </button>
+              )}
+              <span className="home-notice" role="status">{homeNotice}</span>
             </div>
             <RouteOptions value={routeOptions} onChange={changeOptions} locked={navigating} />
             <div className="search-cta">

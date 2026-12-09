@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, Clock3, CloudSun, CornerDownRight, ExternalLink,
   Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, Plus, RefreshCw,
-  Repeat2, SlidersHorizontal, SquareParking, Trash2, TriangleAlert, Umbrella, Volume2, VolumeX, X,
+  Repeat2, SlidersHorizontal, SquareParking, Trash2, TrendingDown, TriangleAlert, Umbrella, Volume2, VolumeX, X,
 } from "lucide-react";
 import { drawRoute, mapAvailable, mapReady, moveTracker, refreshMapTheme, removeTracker } from "./map.js";
 import { listenForThemeShortcut } from "./theme.js";
@@ -40,6 +40,31 @@ async function post(url, body) {
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
+}
+
+// "Was it there?": one answer, next to the % the app showed (app/checkins.py). Fire and forget: a rider is
+// never held up or shown an error because a check-in didn't save.
+function checkIn(answer) {
+  fetch("/api/checkin", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(answer),
+  }).catch(() => {});
+}
+
+// The answer for the dock the rider is at, from the trip: its %, and how far ahead the % was for.
+function dockAnswer(t, kind, outcome, simulated) {
+  const start = t.plan.start_dock;
+  const shown = kind === "pick" ? start.chance_bike : t.end.chance_open;
+  const ahead = kind === "pick" ? start.walk_minutes : start.walk_minutes + t.end.bike_minutes;
+  return {
+    kind,
+    outcome,
+    simulated,
+    station_id: kind === "pick" ? start.station_id : t.end.station_id,
+    shown_pct: shown ?? null,
+    minutes_ahead: ahead == null ? null : Math.min(240, Math.max(0, ahead)),
+  };
 }
 
 function loadAudio() {
@@ -459,6 +484,37 @@ function Step({ mode, verb, place, detail, turns, last, children }) {
   );
 }
 
+// "Filling fast nearby": the dock and its nearest neighbours lost several free docks (or bikes) in the last
+// 15 minutes (app/nearby.py). An early warning the Citi Bike app doesn't give. Facts only, no words for odds.
+function AreaNote({ trend, id }) {
+  if (!trend?.notable) return null;
+  const n = -trend.change;
+  return (
+    <span className="area-note" id={id}>
+      <TrendingDown size={14} aria-hidden="true" />
+      {trend.count === "docks"
+        ? `Filling fast nearby: ${n} fewer free docks in the last ${trend.minutes} min`
+        : `Emptying fast nearby: ${n} fewer bikes in the last ${trend.minutes} min`}
+    </span>
+  );
+}
+
+// "Why this dock?": when the suggested drop-off isn't the one nearest the destination, say what it trades,
+// in minutes and %, e.g. "1 min longer than University Pl, but 100% vs 70% chance of room."
+function whyThisDock(docks, suggestedId) {
+  const s = docks.find((d) => d.station_id === suggestedId);
+  if (!s || docks.length < 2 || s.chance_open == null) return null;
+  const nearest = docks.reduce((a, b) => (b.walk_minutes < a.walk_minutes ? b : a));
+  if (nearest.station_id === s.station_id || nearest.chance_open == null) return null;
+  const diff = (s.bike_minutes + s.walk_minutes) - (nearest.bike_minutes + nearest.walk_minutes);
+  const time = diff >= 0.5 ? `${Math.round(diff)} min longer than ${nearest.name}`
+    : diff <= -0.5 ? `${Math.round(-diff)} min faster than ${nearest.name}`
+      : `About as fast as ${nearest.name}`;
+  if (s.chance_open === nearest.chance_open) return `${time}, same chance of room.`;
+  const odds = `${s.chance_open}% vs ${nearest.chance_open}% chance of room`;
+  return diff >= 0.5 && s.chance_open > nearest.chance_open ? `${time}, but ${odds}.` : `${time}, and ${odds}.`;
+}
+
 // The pick-up dock's % chance that a bike is still there when the rider walks up, and its backup.
 function StartChance({ dock }) {
   if (dock.chance_bike == null) return null;
@@ -468,6 +524,7 @@ function StartChance({ dock }) {
       <span>
         chance a bike is still there when you arrive · expect {dock.bikes_range[0]}–{dock.bikes_range[1]} bikes
         {dock.backup ? <> · Backup: {dock.backup.name}</> : null}
+        <AreaNote trend={dock.area_trend} id="start-area" />
       </span>
     </div>
   );
@@ -515,6 +572,9 @@ function WeatherNote({ weather }) {
 
 // The drop-off docks the planner rated, best expected time first; the suggested one is pre-selected.
 function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPick, arrive = clock }) {
+  const why = whyThisDock(docks, suggestedId);
+  // Nearby docks share neighbours, so the area note is shown once, for the dock the rider has chosen.
+  const chosenTrend = docks.find((d) => d.station_id === chosenId)?.area_trend;
   return (
     <div id="dock-picker" role="radiogroup" aria-label="Choose your drop-off dock">
       {docks.map((d) => {
@@ -544,6 +604,13 @@ function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPi
           </button>
         );
       })}
+      <AreaNote trend={chosenTrend} id="end-area" />
+      {why ? (
+        <p id="why-dock">
+          <Info size={15} aria-hidden="true" />
+          <span><strong>Why this dock?</strong> {why}</span>
+        </p>
+      ) : null}
       <p className="dock-note">% chance of room when you get there. Arrival times assume the dock has room.</p>
     </div>
   );
@@ -622,6 +689,8 @@ export default function App() {
   const [audioOn, setAudioOn] = useState(loadAudio);
   const [lastLine, setLastLine] = useState("");
   const [dockArrived, setDockArrived] = useState(false);
+  const [checkedIn, setCheckedIn] = useState(false);   // a real ride's drop-off question answered (or skipped)
+  useEffect(() => { if (!dockArrived) setCheckedIn(false); }, [dockArrived]);
   const [speechOk, setSpeechOk] = useState(speechRecognitionSupported);
   const [listening, setListening] = useState(null);
   const [spoken, setSpoken] = useState({ origin: 0, destination: 0 });
@@ -1089,6 +1158,7 @@ export default function App() {
         routes: { [p.end_dock.station_id]: p.route.slice(1) },
         fields,   // the address boxes as typed, refilled after a reload
         ends,
+        plannedAt: p.planned_at,   // for a real ride's check-in: how many minutes ahead the % was
       };
       guideRef.current = createGuide(p.route?.[1], p.end_dock);
       setDockArrived(false);
@@ -1325,6 +1395,7 @@ export default function App() {
     const t = trip.current;
     if (!n || !t || n.busy) return;
     const dock = t.plan.start_dock;
+    checkIn(dockAnswer(t, "pick", "no", true));
     if (!n.reported.includes(dock.station_id)) n.reported.push(dock.station_id);
     n.busy = true;
     setNearDock(null);
@@ -1415,6 +1486,7 @@ export default function App() {
   function dockFull() {
     const n = nav.current;
     if (!n || n.busy) return;
+    checkIn(dockAnswer(trip.current, "drop", "no", true));
     const id = trip.current.end.station_id;
     if (!n.reported.includes(id)) n.reported.push(id);
     n.dockFull = true;
@@ -1426,6 +1498,7 @@ export default function App() {
   function dockDone() {
     const n = nav.current;
     if (!n) return;
+    checkIn(dockAnswer(trip.current, n.i === 0 ? "pick" : "drop", "yes", true));
     n.answered = n.i === 0 ? trip.current.plan.start_dock.station_id : trip.current.end.station_id;
     n.atDock = false;
     n.d = n.legs[n.i].total;
@@ -2022,6 +2095,34 @@ export default function App() {
                   ) : null}
                 </div>
               </div>
+
+              {dockArrived && !navigating && !checkedIn && trip.current?.end ? (
+                <div id="checkin" className="checkin card" role="group" aria-labelledby="checkin-title">
+                  <div className="checkin-copy">
+                    <strong id="checkin-title">Was there room at {trip.current.end.name}?</strong>
+                    <span>One tap helps us check our % against real rides.</span>
+                  </div>
+                  <div className="checkin-actions">
+                    {[["yes", "Yes"], ["no", "No"]].map(([outcome, label]) => (
+                      <button
+                        key={outcome}
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => {
+                          const t = trip.current;
+                          const a = dockAnswer(t, "drop", outcome, false);
+                          const ahead = t.plannedAt ? (Date.now() - t.plannedAt) / 60000 : a.minutes_ahead;
+                          checkIn({ ...a, minutes_ahead: ahead == null ? null : Math.min(240, Math.max(0, ahead)) });
+                          setCheckedIn(true);
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                    <button type="button" className="btn btn-ghost" onClick={() => setCheckedIn(true)}>Skip</button>
+                  </div>
+                </div>
+              ) : null}
 
               {navigating && rerouteCard ? (
                 <div id="reroute-card" className="reroute-card" role="alert" key={`${rerouteCard.kind}-${rerouteCard.name}`}>

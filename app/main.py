@@ -14,7 +14,7 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
 
-from app import budget, db, roads
+from app import budget, checkins, db, roads
 from app.live import feed
 from app.planner import (MAX_LEAVE_IN_MIN, check_reroute, end_route, plan_trip, recheck_start,
                          reroute_start, walk_route)
@@ -329,6 +329,32 @@ def plan():
     result["origin"] = {"lat": origin[0], "lon": origin[1], "label": origin_label}
     result["destination"] = {"lat": destination[0], "lon": destination[1], "label": dest_label}
     return jsonify(result)
+
+
+@app.post("/api/checkin")
+def dock_checkin():
+    """Was there a bike / was there room: {kind: pick|drop, station_id, outcome: yes|no, shown_pct,
+    minutes_ahead, simulated} -> saved next to the % shown (app/checkins.py). No rider data is stored."""
+    if _rate_limited():
+        return jsonify(error="Too many requests; wait a minute."), 429
+    try:
+        checkin = checkins.parse(_body())
+    except ValueError as exc:
+        return jsonify(error=f"Bad check-in: {exc}."), 400
+    try:
+        checkins.record(checkin)
+    except Exception:
+        return jsonify(saved=False, error="Couldn't save the check-in right now."), 503
+    return jsonify(saved=True)
+
+
+@app.get("/api/checkins/summary")
+def checkin_summary():
+    """How often each % band was right on real rides. ?simulated=1 also counts simulated rides."""
+    try:
+        return jsonify(checkins.summary(include_simulated=request.args.get("simulated") == "1"))
+    except Exception:
+        return jsonify(error="Check-ins are not available right now."), 503
 
 
 @app.post("/api/end-route")

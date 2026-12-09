@@ -101,6 +101,8 @@ change (section K).
 | C26 | A block closed for construction on the ride day is never routed through, in either mode | now |
 | C27 | Avoid cobblestone off, Fastest: the same route as before route options | now |
 | C28 | Bad route_options in a request → 400 | now |
+| C29 | The suggested drop-off is not the nearest dock: a "Why this dock?" line gives the trade in minutes and % | now |
+| C30 | Docks around a dock lost 5+ free docks (drop-off) or bikes (pick-up) in 15 min: "Filling fast nearby" note | now |
 
 ### D. Choices on the plan, before leaving
 
@@ -136,7 +138,7 @@ change (section K).
 | F2 | No bike when they get there | now |
 | F3 | Dock stopped renting / bikes broken | now |
 | F4 | Only an e-bike / only a classic | PRD (e-bike) |
-| F5 | "Was there a bike?" check-in | PRD |
+| F5 | "Was there a bike?" check-in (the "Got a bike" / "No bike" taps, saved with the % shown) | now |
 
 ### G. Riding
 
@@ -165,7 +167,7 @@ change (section K).
 | H1 | There's room: dock, last walk starts | now |
 | H2 | Dock is full → "Dock is full" → sent to a new dock | now |
 | H3 | "End ride" button at the dock | now |
-| H4 | "Was there room?" check-in | PRD |
+| H4 | "Was there room?" check-in (simulated: "End ride" / "Dock is full"; a real GPS ride: Yes / No / Skip at the dock) | now |
 
 ### I. Last walk and arriving
 

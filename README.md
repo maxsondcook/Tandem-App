@@ -23,6 +23,9 @@ app/db.py               Postgres access (reads DATABASE_URL)
 app/live.py             live Citi Bike feed, polled in the background and kept in memory
 app/planner.py          picks the start + end dock for a trip; decides when to reroute
 app/routing.py          walking/biking times (Google Routes, or straight-line estimates), geocoding + address suggestions
+app/route_options.py    avoid cobblestone, Fastest / Safer roads: picks each bike leg from Google's alternatives
+app/roads.py            road data for route options (cobblestone, bike lanes, pavement, closures, crashes, potholes)
+app/roads/              the slow-changing road layers, rebuilt by scripts/build_road_data.py
 frontend/               React + Vite page (npm run dev). The production build is frontend/dist
 db/schema.sql           schema
 scripts/load_sample.py  creates the schema + loads data/citibike_rush_hour_sample.csv if empty
@@ -82,6 +85,15 @@ The live feed is not written to Postgres. The GitHub Actions collector already k
 5. One more walking time, origin → destination: if it's within 2 minutes of the bike plan's expected
    time the page shows **Just walk**, and suggests it when it's faster.
 
+**Route options.** Under the address boxes, like "Avoid tolls" in Apple Maps: **Avoid cobblestone** (on by
+default) and **Fastest / Safer roads** (Fastest by default), saved on the device and sent with every route
+request as `route_options`. Each bike leg is picked from Google's alternatives by `app/route_options.py`,
+measured against road data in `app/roads.py`: cobbled streets (OpenStreetMap), bike lanes and poor pavement
+(NYC DOT), kept in `app/roads/` and rebuilt with `python scripts/build_road_data.py`; and construction
+closures, cyclist crashes and 311 potholes, fetched daily from NYC Open Data (`ROAD_DATA=0` turns that off).
+Closed blocks are avoided in both modes; docks on cobbled streets stay usable ("Walk your bike the last 40 m").
+Details: [docs/prd-route-options.md](docs/prd-route-options.md).
+
 **Rerouting.** While riding, the app sends its position to `/api/reroute` (every 15 s on the test
 page). The rider keeps the dock they are riding to unless it closes, fills or stops reporting; its % drops
 under 50% and another dock is faster on average **and** shows a higher %; or another dock is at least
@@ -124,6 +136,10 @@ rider is sent to that kind of dock too instead of another likely-full one.
 | POST | `/api/reroute-start` | `{position, station_id, destination, exclude?}` → the rider tapped "No bike": a new plan from where they stand (new pick-up dock, walk to it, best drop-off). With `walking: true` it is the check every 30 s on the walk to the dock: `{reroute: false, chance_bike}` or the same new plan |
 | POST | `/api/end-route` | `{start, station_id, destination}` → bike + walk legs to a drop-off dock the rider picked |
 | POST | `/api/walk-route` | `{origin, destination}` → the "just walk" leg |
+
+`/api/plan`, `/api/reroute`, `/api/reroute-start` and `/api/end-route` also take
+`route_options: {avoid_cobblestone: true|false, prefer: "fastest"|"safer"}` (missing = the defaults; anything
+else is a 400). Their bike legs carry `checked` and `road_notes` (docs/prd-route-options.md).
 
 `/api/geocode`, `/api/plan`, `/api/reroute`, `/api/reroute-start`, `/api/end-route` and `/api/walk-route` are limited to 30 requests per minute per client
 (`RATE_LIMIT_PER_MIN`) because they can call paid Google APIs.

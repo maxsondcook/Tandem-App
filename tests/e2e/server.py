@@ -6,6 +6,10 @@ test set the scenario and move the fake clock:
 
     POST /__test/scenario  {"ride": "R09"}  or  {"spec": {...ride-file fields...}}  (default: plain grid)
     POST /__test/advance   {"minutes": 3}
+    GET  /__test/route-options   the route options each bike leg was planned with, oldest first
+
+One extra scenario field, only here: "road_notes": [{kind, text}, ...] makes every bike leg come back
+checked with those notes (the fake world has no Google, so route options can't pick a real route).
 
 Run by Playwright (playwright.config.js). Listens on 127.0.0.1 only.
 """
@@ -26,14 +30,14 @@ import pytest  # noqa: E402  (for MonkeyPatch: patches are undone when a new sce
 import yaml  # noqa: E402
 from flask import jsonify, request  # noqa: E402
 
-from app import main  # noqa: E402
+from app import main, route_options  # noqa: E402
 from ride_runner import CITIES, RIDES, Rider  # noqa: E402
 
 if not (ROOT / "frontend" / "dist" / "index.html").is_file():
     sys.exit("Build the page first: npm --prefix frontend run build")
 
 _lock = threading.Lock()
-_state = {"mp": None, "rider": None}
+_state = {"mp": None, "rider": None, "options": []}
 
 
 def use(spec: dict) -> None:
@@ -46,7 +50,15 @@ def use(spec: dict) -> None:
         if _state["mp"]:
             _state["mp"].undo()
         mp = pytest.MonkeyPatch()
-        _state["mp"], _state["rider"] = mp, Rider(spec, mp)
+        _state["mp"], _state["rider"], _state["options"] = mp, Rider(spec, mp), []
+        notes, real = spec.get("road_notes"), route_options.choose_bike_leg
+
+        def bike_leg(inner, a, b, options, roads, when):
+            _state["options"].append({"avoid_cobblestone": options.avoid_cobblestone, "prefer": options.prefer})
+            if notes is None:
+                return real(inner, a, b, options, roads, when)
+            return {**inner.leg(a, b, "BICYCLE"), "checked": True, "road_notes": notes}
+        mp.setattr(route_options, "choose_bike_leg", bike_leg)
 
 
 @main.app.post("/__test/scenario")
@@ -60,6 +72,11 @@ def scenario():
     else:
         use(body.get("spec") or {})
     return jsonify(ok=True)
+
+
+@main.app.get("/__test/route-options")
+def seen_options():
+    return jsonify(_state["options"])
 
 
 @main.app.post("/__test/advance")

@@ -52,6 +52,84 @@ function newSession() {
   return crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2);
 }
 
+// Route options (docs/prd-route-options.md): saved on this device only, sent with every route request.
+const OPTIONS_KEY = "tandem.routeOptions";
+const DEFAULT_OPTIONS = { avoid_cobblestone: true, prefer: "fastest" };
+
+function loadOptions() {
+  try {
+    const o = JSON.parse(localStorage.getItem(OPTIONS_KEY) || "null");
+    if (o && typeof o.avoid_cobblestone === "boolean" && ["fastest", "safer"].includes(o.prefer)) return o;
+  } catch { /* unreadable or blocked: defaults */ }
+  return DEFAULT_OPTIONS;
+}
+
+function saveOptions(o) {
+  try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(o)); } catch { /* blocked: this visit only */ }
+}
+
+const optionsSummary = (o) =>
+  `${o.avoid_cobblestone ? "Avoids cobblestone" : "Cobblestone allowed"} · ${o.prefer === "safer" ? "Safer roads" : "Fastest"}`;
+
+function RouteOptions({ value, onChange, locked }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div id="route-options">
+      <button type="button" id="ro-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span>{open ? "▾" : "▸"} Route options</span>
+        <span id="ro-summary">{optionsSummary(value)}</span>
+      </button>
+      {open ? (
+        <div id="ro-panel">
+          <label className="ro-switch">
+            <input
+              type="checkbox"
+              id="ro-cobble"
+              checked={value.avoid_cobblestone}
+              disabled={locked}
+              onChange={(e) => onChange({ ...value, avoid_cobblestone: e.target.checked })}
+            />
+            Avoid cobblestone
+          </label>
+          <div className="ro-choice" role="radiogroup" aria-label="Route">
+            <span>Route</span>
+            {[["fastest", "Fastest"], ["safer", "Safer roads"]].map(([k, label]) => (
+              <button
+                type="button"
+                key={k}
+                id={`ro-${k}`}
+                role="radio"
+                aria-checked={value.prefer === k}
+                className={value.prefer === k ? "chosen" : undefined}
+                disabled={locked}
+                onClick={() => value.prefer !== k && onChange({ ...value, prefer: k })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {locked ? <p className="muted ro-locked">You can change these after this ride.</p> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+// What the bike leg rides over (cobblestone next to a dock, why the safer route, ...). Red: a warning.
+const RED_NOTES = new Set(["cobblestone", "closure"]);
+
+function RoadNotes({ leg }) {
+  const notes = leg?.road_notes || [];
+  if (!notes.length) return null;
+  return (
+    <ul className="road-notes">
+      {notes.map((n, i) => (
+        <li key={i} className={RED_NOTES.has(n.kind) ? "bad" : n.kind}>{n.text}</li>
+      ))}
+    </ul>
+  );
+}
+
 function AddressField({ id, value, onValue, pickedRef, required, placeholder, className, spoken }) {
   const [items, setItems] = useState([]);
   const [note, setNote] = useState(null);
@@ -424,6 +502,7 @@ export default function App() {
   const [loadingDock, setLoadingDock] = useState(null);
   const [walking, setWalking] = useState(false);       // showing the "just walk" route
   const [loadingWalk, setLoadingWalk] = useState(false);
+  const [routeOptions, setRouteOptions] = useState(loadOptions);
 
   const here = useRef(null);
   const originPicked = useRef(null);
@@ -441,8 +520,10 @@ export default function App() {
   const wakeRef = useRef(null);
   const wakeGen = useRef(0);
   const gpsRef = useRef(() => {});
+  const optionsRef = useRef(routeOptions);
   audioRef.current = audioOn;
   speedRef.current = speed;
+  optionsRef.current = routeOptions;
 
   function say(line) {
     if (!line) return;
@@ -566,6 +647,10 @@ export default function App() {
     setLog((lines) => [{ text, cls }, ...lines]);
   }
 
+  function logRedNotes(leg) {
+    for (const note of leg?.road_notes || []) if (RED_NOTES.has(note.kind)) logLine(note.text, "reroute");
+  }
+
   function showPlan(p, end = p.end_dock) {
     setLink(gmapsHref(p.start_dock, end));
     drawRoute(mapEl.current, dotsFor(p, end, p.origin), p.route);
@@ -685,7 +770,7 @@ export default function App() {
   }
 
   async function onSubmit(event) {
-    event.preventDefault();
+    event?.preventDefault();   // no event when a changed route option re-plans the trip
     armSpeech();
     stopNav();
     setError("");
@@ -698,6 +783,7 @@ export default function App() {
     setWalking(false);
     try {
       const p = await post("/api/plan", {
+        route_options: optionsRef.current,
         origin: start,
         destination: destPicked.current || { address: destination.trim() },
       });
@@ -721,6 +807,14 @@ export default function App() {
     }
   }
 
+  // A route option changed: save it, and re-plan the trip on screen with it (not during a ride).
+  function changeOptions(o) {
+    setRouteOptions(o);
+    optionsRef.current = o;
+    saveOptions(o);
+    if (trip.current && !navigating) onSubmit();
+  }
+
   // The rider picked another drop-off dock: fetch its bike and walk legs (once), then show that plan.
   async function pickEnd(dock) {
     const t = trip.current;
@@ -731,11 +825,12 @@ export default function App() {
       setLoadingDock(dock.station_id);
       try {
         const r = await post("/api/end-route", {
+          route_options: optionsRef.current,
           start: { lat: base.start_dock.lat, lon: base.start_dock.lon },
           station_id: dock.station_id,
           destination: t.destination,
         });
-        legs = r.route.map((leg, k) => ({ ...leg, minutes: k ? dock.walk_minutes : dock.bike_minutes }));
+        legs = r.route.map((leg, k) => ({ ...leg, minutes: k ? dock.walk_minutes : (leg.minutes ?? dock.bike_minutes) }));
         t.routes[dock.station_id] = legs;
       } catch (err) {
         setError(`Couldn't load the route to ${dock.name}: ${err.message}`);
@@ -745,14 +840,15 @@ export default function App() {
       }
     }
     if (trip.current !== t) return;
+    const shown = { ...dock, bike_minutes: legs[0].minutes };
     const view = {
       ...base,
-      end_dock: dock,
+      end_dock: shown,
       route: [base.route[0], ...legs],
-      total_minutes: base.start_dock.walk_minutes + dock.bike_minutes + dock.walk_minutes,
+      total_minutes: base.start_dock.walk_minutes + shown.bike_minutes + dock.walk_minutes,
     };
     t.plan = view;
-    t.end = dock;
+    t.end = shown;
     setError("");
     setPlan(view);
   }
@@ -816,6 +912,7 @@ export default function App() {
       then: "",
     }));
     logLine(`Rerouted: ${r.reason} Now heading to ${dock.name}.`, "reroute");
+    logRedNotes(r.route[0]);
     redrawNav();
     setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, dock));
     if (dock && dock.station_id !== prev) {
@@ -839,6 +936,7 @@ export default function App() {
     saveRide(t, n, speedRef.current);
     try {
       const r = await post("/api/reroute-start", {
+        route_options: optionsRef.current,
         position: { lat: n.pos[0], lon: n.pos[1] },
         station_id: dock.station_id,
         destination: t.destination,
@@ -883,6 +981,7 @@ export default function App() {
     n.rerouteUntil = performance.now() + 3500;
     setBanner((b) => ({ ...(b || {}), reroute: true, arrow: "⟳", dist: "Rerouting", text: r.reason, then: "" }));
     logLine(`Rerouted: ${r.reason}`, "reroute");
+    logRedNotes(p.route[1]);
     setPlan(p);
     redrawNav();
     setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, p.start_dock, "walking"));
@@ -898,6 +997,7 @@ export default function App() {
     n.checkingStart = true;
     try {
       const r = await post("/api/reroute-start", {
+        route_options: optionsRef.current,
         position: { lat: n.pos[0], lon: n.pos[1] },
         station_id: t.plan.start_dock.station_id,
         destination: t.destination,
@@ -948,6 +1048,7 @@ export default function App() {
     if (full) n.busy = true;
     try {
       const r = await post("/api/reroute", {
+        route_options: optionsRef.current,
         position: { lat: n.pos[0], lon: n.pos[1] },
         station_id: trip.current.end.station_id,
         destination: trip.current.destination,
@@ -1241,6 +1342,7 @@ export default function App() {
               ) : null}
             </span>
           </label>
+          <RouteOptions value={routeOptions} onChange={changeOptions} locked={navigating} />
           <button type="submit" id="go" className="primary" disabled={busy}>
             {busy ? "Finding your route…" : "Get route"}
           </button>
@@ -1300,6 +1402,7 @@ export default function App() {
                   <StartChance dock={plan.start_dock} />
                 </Step>
                 <Step text={`Bike ${mins(end.bike_minutes)} to ${end.name}`} turns={route[1]?.steps}>
+                  <RoadNotes leg={route[1]} />
                   <DockPicker
                     docks={endDocks}
                     suggestedId={base.end_dock.station_id}
@@ -1346,6 +1449,10 @@ export default function App() {
             <div id="map" ref={mapEl} />
             <p id="beta" className="muted" hidden={!route.some((leg) => leg.steps?.length)}>
               Walking and bike directions are in beta. Watch for missing sidewalks or bike lanes.
+            </p>
+            <p id="credits" className="muted">
+              Cobblestone streets © OpenStreetMap contributors. Bike lanes, pavement, closures, crashes and potholes:
+              NYC Open Data.
             </p>
 
             <div className="row" id="nav-controls">

@@ -16,7 +16,8 @@ from flask import Flask, jsonify, request, send_from_directory
 
 from app import budget, db, roads
 from app.live import feed
-from app.planner import check_reroute, end_route, plan_trip, recheck_start, reroute_start, walk_route
+from app.planner import (MAX_LEAVE_IN_MIN, check_reroute, end_route, plan_trip, recheck_start,
+                         reroute_start, walk_route)
 from app.route_options import OptionsRouter, parse_options
 from app.routing import geocode, geocode_place_id, get_router, google_key, meters_between, suggest
 from app.weather import attach_weather
@@ -130,6 +131,18 @@ def _exclude(body) -> frozenset[str]:
             raise ValueError("each excluded station id must be a string of 1-64 characters")
         out.add(sid)
     return frozenset(out)
+
+
+def _leave_in(body) -> float:
+    """Plan ahead: minutes from now the rider will set off, 0 (now) to MAX_LEAVE_IN_MIN. Raises ValueError."""
+    raw = body.get("leave_in", 0)
+    if raw is None:
+        return 0.0
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError("leave_in must be a number of minutes")
+    if not 0 <= raw <= MAX_LEAVE_IN_MIN:
+        raise ValueError(f"leave_in must be 0 to {MAX_LEAVE_IN_MIN} minutes")
+    return float(raw)
 
 
 class PlaceNotFound(Exception):
@@ -282,6 +295,7 @@ def _bad_options(exc: ValueError):
 @app.post("/api/plan")
 def plan():
     """origin / destination as {address} or {lat, lon} -> start dock, end dock and route.
+    Optional leave_in: plan for a rider who sets off that many minutes from now (plan ahead, 0-30).
 
     A live forecast may add one weather note and prefer Just walk. If that request fails
     or is slow, the plan is unchanged: no weather note and no error."""
@@ -295,6 +309,10 @@ def plan():
     except ValueError as exc:
         return _bad_options(exc)
     try:
+        leave_in = _leave_in(body)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    try:
         origin, origin_label = _place(body.get("origin"))
         destination, dest_label = _place(body.get("destination"))
     except PlaceNotFound as exc:
@@ -303,10 +321,11 @@ def plan():
         return jsonify(error=f"Send a start and a destination ({exc})."), 400
     except Exception as exc:
         return jsonify(error=f"Address lookup failed: {exc}"), 502
-    result = plan_trip(feed, router, origin, destination)
+    later = {"leave_in": leave_in} if leave_in else {}
+    result = plan_trip(feed, router, origin, destination, **later)
     if "error" in result:
         return jsonify(result), 404
-    attach_weather(result, origin, destination)
+    attach_weather(result, origin, destination, time.time() + leave_in * 60 if leave_in else None)
     result["origin"] = {"lat": origin[0], "lon": origin[1], "label": origin_label}
     result["destination"] = {"lat": destination[0], "lon": destination[1], "label": dest_label}
     return jsonify(result)

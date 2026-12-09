@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, CloudSun, CornerDownRight, ExternalLink,
+  ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, Clock3, CloudSun, CornerDownRight, ExternalLink,
   Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, Plus, RefreshCw,
   Repeat2, SlidersHorizontal, SquareParking, Trash2, TriangleAlert, Umbrella, Volume2, VolumeX, X,
 } from "lucide-react";
@@ -8,6 +8,9 @@ import { drawRoute, mapAvailable, mapReady, moveTracker, refreshMapTheme, remove
 import { listenForThemeShortcut } from "./theme.js";
 import { BrandMark, ChanceRing, humanAge, Intro, JourneyBar, ManeuverIcon, PlanSkeleton, Time } from "./ui.jsx";
 import { applyTranscript, recognitionConstructor, speak, speechRecognitionSupported } from "./speech.js";
+import {
+  atClock, endBody, endPick, LeaveWhen, loadTrips, SaveTrip, storableEnd, storeTrips, touched, TripsRow, withTrip,
+} from "./trips.jsx";
 import { createGuide, notePosition, routeRerouteLine, routeStartLine } from "./guidance.js";
 
 const clock = (minutesFromNow) =>
@@ -223,7 +226,8 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
       const first = p.address.split(",")[0].toLowerCase();
       const sameName = first === it.label.toLowerCase() || /^\d/.test(it.label);
       onValue(sameName ? p.address : `${it.label}, ${p.address}`);
-      pickedRef.current = { lat: p.lat, lon: p.lon, label: it.label };
+      // gid: Google's place ID, kept so a saved trip stores the ID and not Google's coordinates.
+      pickedRef.current = { lat: p.lat, lon: p.lon, label: it.label, gid: it.place_id };
     } catch { /* keep the place ID; /api/plan can still resolve it */ }
   }
 
@@ -510,7 +514,7 @@ function WeatherNote({ weather }) {
 }
 
 // The drop-off docks the planner rated, best expected time first; the suggested one is pre-selected.
-function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPick }) {
+function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPick, arrive = clock }) {
   return (
     <div id="dock-picker" role="radiogroup" aria-label="Choose your drop-off dock">
       {docks.map((d) => {
@@ -533,7 +537,7 @@ function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPi
               <span className="dock-sub">
                 {loadingId === d.station_id
                   ? <><span className="sk sk-line" style={{ width: "72%" }} /><span className="sr-only">Loading route…</span></>
-                  : `Arrive ${clock(walkToStart + d.bike_minutes + d.walk_minutes)} · ${mins(d.walk_minutes)} walk · ${d.docks_range[0]}–${d.docks_range[1]} open`}
+                  : `Arrive ${arrive(walkToStart + d.bike_minutes + d.walk_minutes)} · ${mins(d.walk_minutes)} walk · ${d.docks_range[0]}–${d.docks_range[1]} open`}
               </span>
             </span>
             <ChanceRing pct={d.chance_open} label={d.chance_label} />
@@ -557,7 +561,7 @@ function saveRide(t, n, speed) {
       v: 1,
       savedAt: Date.now(),
       speed,
-      trip: { base: t.base, plan: t.plan, end: t.end, destination: t.destination, fields: t.fields },
+      trip: { base: t.base, plan: t.plan, end: t.end, destination: t.destination, fields: t.fields, ends: t.ends },
       nav: { legs: n.legs, i: n.i, d: n.d, origin: n.origin, reported: n.reported, answered: n.answered },
     }));
   } catch { /* storage full or blocked (private mode): the ride just isn't resumable */ }
@@ -632,6 +636,11 @@ export default function App() {
   const [placesOpen, setPlacesOpen] = useState(false);
   const [placeLabel, setPlaceLabel] = useState("");
   const [placeAddress, setPlaceAddress] = useState("");
+  const [trips, setTrips] = useState(loadTrips);
+  const [tripNote, setTripNote] = useState(null);     // {text, undo?}: a trip was saved or removed
+  const [tripBusy, setTripBusy] = useState(null);     // the saved trip being planned
+  const [leaveIn, setLeaveIn] = useState(0);          // plan ahead: minutes from now (0 = now)
+  const [, setTick] = useState(0);                    // keeps "Plan for 5:40 PM" on the right minute
 
   const here = useRef(null);
   const originPicked = useRef(null);
@@ -653,9 +662,11 @@ export default function App() {
   const wakeGen = useRef(0);
   const gpsRef = useRef(() => {});
   const optionsRef = useRef(routeOptions);
+  const leaveRef = useRef(leaveIn);
   audioRef.current = audioOn;
   speedRef.current = speed;
   optionsRef.current = routeOptions;
+  leaveRef.current = leaveIn;
 
   function say(line) {
     if (!line) return;
@@ -752,6 +763,18 @@ export default function App() {
       stopListening();
     }
   }
+
+  useEffect(() => {
+    if (!tripNote) return undefined;
+    const id = setTimeout(() => setTripNote(null), 8000);
+    return () => clearTimeout(id);
+  }, [tripNote]);
+
+  useEffect(() => {
+    if (!leaveIn) return undefined;
+    const id = setInterval(() => setTick((n) => n + 1), 20000);
+    return () => clearInterval(id);
+  }, [leaveIn]);
 
   // Pink mode (Cmd/Ctrl+Shift+P): recolor the map, and say which look is on for a moment.
   const [themeNote, setThemeNote] = useState(null);
@@ -1037,21 +1060,35 @@ export default function App() {
       setError("Enter where you're going.");
       return;
     }
+    const dest = destPicked.current || { address: destination.trim() };
+    const ends = {
+      from: storableEnd(here.current ? { current: true } : start, origin),
+      to: storableEnd(dest, destination),
+    };
+    await runPlan(start, dest, { origin, destination }, ends);
+  }
+
+  // Ask for a plan and show it. fields: the address boxes as shown; ends: the trip as a saved trip keeps it.
+  async function runPlan(start, dest, fields, ends) {
     setBusy(true);
     setWalking(false);
     try {
+      const lead = leaveRef.current;
       const p = await post("/api/plan", {
         route_options: optionsRef.current,
         origin: start,
-        destination: destPicked.current || { address: destination.trim() },
+        destination: dest,
+        ...(lead ? { leave_in: lead } : {}),
       });
+      p.planned_at = Date.now();
       trip.current = {
         base: p,
         plan: p,
         end: p.end_dock,
         destination: { lat: p.destination.lat, lon: p.destination.lon },
         routes: { [p.end_dock.station_id]: p.route.slice(1) },
-        fields: { origin, destination },   // the address boxes as typed, refilled after a reload
+        fields,   // the address boxes as typed, refilled after a reload
+        ends,
       };
       guideRef.current = createGuide(p.route?.[1], p.end_dock);
       setDockArrived(false);
@@ -1064,6 +1101,89 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  // A saved trip: fill both boxes and plan it now, with live data (and the Leave choice).
+  function planSavedTrip(t) {
+    if (busy || navigating) return;
+    armSpeech();
+    stopNav();
+    if (listening) stopListening();
+    setError("");
+    setTripNote(null);
+    setHomeNotice("");
+    const next = touched(trips, t.id);
+    setTrips(next);
+    storeTrips(next);
+    setDestination(t.to.label);
+    destPicked.current = endPick(t.to);
+    const dest = endBody(t.to);
+    const ends = { from: t.from, to: t.to };
+    const fields = (o) => ({ origin: o, destination: t.to.label });
+    const go = (start, o) => {
+      setTripBusy(t.id);
+      runPlan(start, dest, fields(o), ends).finally(() => setTripBusy(null));
+    };
+    if (!t.from.current) {
+      here.current = null;
+      setLocated(false);
+      setOrigin(t.from.label);
+      originPicked.current = endPick(t.from);
+      go(endBody(t.from), t.from.label);
+      return;
+    }
+    // Saved from "Current location": ask where the rider is now.
+    originPicked.current = null;
+    here.current = null;
+    setLocated(false);
+    setOrigin("Finding you…");
+    if (!navigator.geolocation) {
+      setOrigin("");
+      setError("Couldn't get your location on this browser. Type your address instead.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        here.current = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        setOrigin("Current location");
+        setLocated(true);
+        go(here.current, "Current location");
+      },
+      (err) => {
+        setOrigin("");
+        setError(`Couldn't get your location: ${err.message || "permission denied"}. Type your address instead.`);
+      },
+    );
+  }
+
+  function saveTrip(name, ends) {
+    const next = withTrip(trips, name, ends);
+    const kept = storeTrips(next);
+    setTrips(next);
+    // The summary now says "Saved as …"; only say more when this browser wouldn't keep it.
+    setTripNote(kept ? null : { text: `${next[0].name} is saved for this visit only.` });
+  }
+
+  function removeTrip(t) {
+    const before = trips;
+    const next = trips.filter((x) => x.id !== t.id);
+    storeTrips(next);
+    setTrips(next);
+    setTripNote({
+      text: `Removed ${t.name}.`,
+      undo: () => {
+        storeTrips(before);
+        setTrips(before);
+        setTripNote(null);
+      },
+    });
+  }
+
+  // Leave now or later: re-plan the trip on screen for the new start (not during a ride).
+  function changeLeave(m) {
+    setLeaveIn(m);
+    leaveRef.current = m;
+    if (trip.current && !navigating && !busy) onSubmit();
   }
 
   // A route option changed: save it, and re-plan the trip on screen with it (not during a ride).
@@ -1492,6 +1612,7 @@ export default function App() {
     const t = trip.current;
     if (!t) return;
     if (nav.current?.timer) return;
+    setLeaveIn(0);   // a ride starts now; the next plan is for now too
     // A resumed ride always rebuilds from what was saved; otherwise reuse a nav that GPS guidance created.
     if (saved || !nav.current) nav.current = createNav(saved);
     if (!nav.current) return;
@@ -1562,6 +1683,10 @@ export default function App() {
   const LegIcon = banner?.leg === "BICYCLE" ? Bike : Footprints;
   const VoiceIcon = audioOn ? Volume2 : VolumeX;
   const locating = origin === "Finding you…";
+  // Plan ahead: a plan for later counts its times from when the rider leaves, not from now.
+  const lead = plan?.leave_in_minutes || 0;
+  const leaveAt = lead ? (plan.planned_at || Date.now()) + lead * 60000 : null;
+  const arrive = (m) => (leaveAt ? atClock(leaveAt + m * 60000) : clock(m));
   const shell = ["app", plan && "has-plan", navigating && "is-nav", navigating && nearDock && "has-sheet"]
     .filter(Boolean).join(" ");
 
@@ -1603,6 +1728,15 @@ export default function App() {
         <section id="live-planner" className="panel" aria-label="Trip planner">
           <div className="planner" hidden={navigating}>
             <h2 className="planner-title">Where to?</h2>
+            <TripsRow trips={trips} onUse={planSavedTrip} onRemove={removeTrip} busyId={tripBusy} disabled={busy} />
+            {tripNote ? (
+              <p id="trip-note" className="trip-note" role="status" key={tripNote.text}>
+                <span>{tripNote.text}</span>
+                {tripNote.undo ? (
+                  <button type="button" id="trip-undo" className="trip-undo" onClick={tripNote.undo}>Undo</button>
+                ) : null}
+              </p>
+            ) : null}
           </div>
           <form id="plan" className="search" onSubmit={onSubmit} hidden={navigating} noValidate>
             <div className="fields">
@@ -1809,6 +1943,7 @@ export default function App() {
                 </div>
               </div>
             ) : null}
+            <LeaveWhen value={leaveIn} onChange={changeLeave} disabled={navigating} />
             <RouteOptions value={routeOptions} onChange={changeOptions} locked={navigating} />
             <div className="search-cta">
               <button type="submit" id="go" className="btn btn-primary btn-lg" disabled={busy}>
@@ -1819,7 +1954,7 @@ export default function App() {
                   </>
                 ) : (
                   <>
-                    Plan my ride
+                    {leaveIn ? `Plan for ${clock(leaveIn)}` : "Plan my ride"}
                     <ArrowRight size={18} aria-hidden="true" />
                   </>
                 )}
@@ -1922,10 +2057,19 @@ export default function App() {
 
               <div id="overview" className="card summary" hidden={navigating || walking}>
                 {navigating || walking ? null : <WeatherNote weather={base.weather} />}
+                {leaveAt ? (
+                  <p id="leave-at" className="leave-at">
+                    <Clock3 size={16} aria-hidden="true" />
+                    <span>
+                      <strong>Leaving at {atClock(leaveAt)}</strong>
+                      The % are for then. Docks are checked again live when you start.
+                    </span>
+                  </p>
+                ) : null}
                 <div className="eta-row">
                   <p id="eta">
                     <span className="eyebrow">Arrive around</span>
-                    <Time value={clock(plan.total_minutes)} />
+                    <Time value={arrive(plan.total_minutes)} />
                   </p>
                   <div className="eta-total">
                     <strong>{mins(plan.total_minutes)}</strong>
@@ -1940,6 +2084,7 @@ export default function App() {
                   ]}
                 />
                 <RideFee fee={end.ride_fee} />
+                <SaveTrip ends={trip.current?.ends} trips={trips} onSave={saveTrip} />
               </div>
 
               {walking ? (
@@ -1948,7 +2093,7 @@ export default function App() {
                   <div className="eta-row">
                     <p className="eta">
                       <span className="eyebrow">Arrive around</span>
-                      <Time value={clock(base.just_walk.minutes)} />
+                      <Time value={arrive(base.just_walk.minutes)} />
                     </p>
                     <div className="eta-total">
                       <strong>{mins(base.just_walk.minutes)}</strong>
@@ -2096,6 +2241,7 @@ export default function App() {
                       walkToStart={base.start_dock.walk_minutes}
                       loadingId={loadingDock}
                       onPick={pickEnd}
+                      arrive={arrive}
                     />
                   </Step>
                   <Step

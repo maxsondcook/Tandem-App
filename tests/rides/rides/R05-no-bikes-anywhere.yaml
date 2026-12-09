@@ -1,0 +1,9 @@
+name: No bikes anywhere near
+covers: [C7]
+story: Every dock is empty. The rider gets a clear error, not a broken plan.
+feed:
+  0: {S1: [0, 20], S2: [0, 20], S3: [0, 20], S4: [0, 20], S5: [0, 20],
+      E1: [0, 20], E2: [0, 20], E3: [0, 20], E4: [0, 20], X1: [0, 12]}
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 404, error: {contains: No dock with a bike}}

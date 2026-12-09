@@ -1,0 +1,60 @@
+{
+ "built": "2026-12-03",
+ "data": [
+  "2026-10-14",
+  "2026-12-01"
+ ],
+ "trees": 143,
+ "features": [
+  "n",
+  "capacity",
+  "trend15",
+  "trend5",
+  "missing_history",
+  "habit",
+  "h",
+  "hour_dec",
+  "day_type"
+ ],
+ "trip_lengths": [
+  5,
+  10,
+  15,
+  20,
+  25,
+  30,
+  35,
+  40,
+  45,
+  50,
+  55,
+  60
+ ],
+ "band_edges": [
+  1,
+  3,
+  6,
+  11
+ ],
+ "grid": {
+  "start": 0.0,
+  "stop": 20.0,
+  "step": 0.05
+ },
+ "open_at": 0.5,
+ "range": [
+  0.1,
+  0.9
+ ],
+ "pool_errors": 35677943,
+ "thanksgiving_left_out": [
+  "2026-11-26",
+  "2026-11-27"
+ ],
+ "cells_by_merge_level": {
+  "full": 2520,
+  "busyness_dropped": 0,
+  "band_dropped": 0
+ },
+ "stations": 2487
+}

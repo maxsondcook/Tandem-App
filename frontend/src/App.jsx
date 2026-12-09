@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { drawRoute, moveTracker, removeTracker } from "./map.js";
+import { drawRoute, mapReady, moveTracker, removeTracker } from "./map.js";
 import { applyTranscript, recognitionConstructor, speak, speechRecognitionSupported } from "./speech.js";
 import { createGuide, notePosition, routeRerouteLine, routeStartLine } from "./guidance.js";
 
@@ -245,15 +245,16 @@ function dotsFor(p, endDock, origin) {
   return dots;
 }
 
-function gmapsHref(a, b) {
-  return `https://www.google.com/maps/dir/?api=1&travelmode=bicycling&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}`;
+function gmapsHref(a, b, mode = "bicycling") {
+  return `https://www.google.com/maps/dir/?api=1&travelmode=${mode}&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}`;
 }
 
-function Step({ text, detail, turns }) {
+function Step({ text, detail, turns, children }) {
   return (
     <li>
       {text}
       {detail ? <div className="detail">{detail}</div> : null}
+      {children}
       {turns && turns.length ? (
         <details open={text.startsWith("Bike")}>
           <summary>{turns.length} turns</summary>
@@ -270,6 +271,135 @@ function Step({ text, detail, turns }) {
   );
 }
 
+const chanceClass = (pct) => (pct >= 70 ? "good" : pct >= 40 ? "fair" : "poor");
+
+// The pick-up dock's % chance that a bike is still there when the rider walks up, and its backup.
+function StartChance({ dock }) {
+  if (dock.chance_bike == null) return null;
+  return (
+    <div id="start-chance">
+      <span className={`dock-pct ${chanceClass(dock.chance_bike)}`}>{dock.chance_label}</span>
+      <span>
+        chance a bike is still there when you arrive · expect {dock.bikes_range[0]}–{dock.bikes_range[1]} bikes
+        {dock.backup ? <> · Backup: {dock.backup.name}</> : null}
+      </span>
+    </div>
+  );
+}
+
+// "Just walk": shown when walking is within 2 minutes of the bike trip. Suggested when it is
+// faster, and also when the weather makes biking a poor choice (then it can be a little slower).
+function JustWalk({ walk, bikeMinutes, chosen, loading, onPick }) {
+  const diff = Math.round(walk.minutes - bikeMinutes);
+  const vs = walk.suggested && diff > 0
+    ? `${diff} min slower than biking, better in this weather`
+    : walk.suggested
+      ? `${Math.max(1, -diff)} min faster than biking`
+      : diff <= 0 ? "about the same as biking" : `${diff} min slower than biking, no dock to worry about`;
+  return (
+    <div id="just-walk" className={walk.suggested ? "suggested" : ""}>
+      <div>
+        <strong>Just walk: {mins(walk.minutes)}</strong>
+        {walk.suggested ? <span className="badge">Suggested</span> : null}
+        <div className="muted">{vs}</div>
+      </div>
+      <button type="button" id="walk-toggle" onClick={onPick} disabled={loading}>
+        {loading ? "Loading…" : chosen ? "Show bike route" : "Walking route"}
+      </button>
+    </div>
+  );
+}
+
+// One line on the plan, above the arrival time. Missing when the forecast didn't arrive.
+function WeatherNote({ weather }) {
+  if (!weather?.note) return null;
+  const caution = weather.advice === "walk" || weather.advice === "exposed";
+  return <p id="weather" className={caution ? "caution" : undefined}>{weather.note}</p>;
+}
+
+// The drop-off docks the planner rated, best expected time first; the suggested one is pre-selected.
+function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPick }) {
+  return (
+    <div id="dock-picker" role="radiogroup" aria-label="Choose your drop-off dock">
+      {docks.map((d) => {
+        const chosen = d.station_id === chosenId;
+        return (
+          <button
+            type="button"
+            key={d.station_id}
+            role="radio"
+            aria-checked={chosen}
+            className={`dock${chosen ? " chosen" : ""}`}
+            onClick={() => onPick(d)}
+          >
+            <span className="dock-main">
+              <span className="dock-name">
+                {d.name}
+                {d.station_id === suggestedId ? <span className="badge">Suggested</span> : null}
+              </span>
+              <span className="dock-sub">
+                {loadingId === d.station_id
+                  ? "Loading route…"
+                  : `Arrive ${clock(walkToStart + d.bike_minutes + d.walk_minutes)} · ${mins(d.walk_minutes)} walk · ${d.docks_range[0]}–${d.docks_range[1]} open`}
+              </span>
+            </span>
+            <span className={`dock-pct ${chanceClass(d.chance_open)}`}>{d.chance_label}</span>
+          </button>
+        );
+      })}
+      <p className="dock-note">% chance of room when you get there. Arrival times assume the dock has room.</p>
+    </div>
+  );
+}
+
+// A ride in progress is saved here so a reload resumes it (J3). Cleared when the ride ends.
+const RIDE_KEY = "tandem.ride";
+const RIDE_MAX_AGE_MS = 3 * 60 * 60 * 1000;   // older than 3 hours: the ride is over, start fresh
+const SAVE_EVERY_MS = 2000;
+const START_CHECK_MS = 30000;   // pick-up dock re-check while walking (PRD says ~1 min; 30 s for fast sims)
+
+function saveRide(t, n, speed) {
+  try {
+    localStorage.setItem(RIDE_KEY, JSON.stringify({
+      v: 1,
+      savedAt: Date.now(),
+      speed,
+      trip: { base: t.base, plan: t.plan, end: t.end, destination: t.destination, fields: t.fields },
+      nav: { legs: n.legs, i: n.i, d: n.d, origin: n.origin, reported: n.reported, answered: n.answered },
+    }));
+  } catch { /* storage full or blocked (private mode): the ride just isn't resumable */ }
+}
+
+function loadRide() {
+  try {
+    const s = JSON.parse(localStorage.getItem(RIDE_KEY) || "null");
+    if (s && s.v === 1 && Date.now() - s.savedAt < RIDE_MAX_AGE_MS && s.nav?.legs?.length) return s;
+  } catch { /* unreadable: ignore */ }
+  clearRide();
+  return null;
+}
+
+function clearRide() {
+  try { localStorage.removeItem(RIDE_KEY); } catch { /* blocked */ }
+}
+
+const dollars = (x) => `$${x.toFixed(2)}`;
+
+// Citi Bike charges per minute past the included ride time (30 min single ride / day pass,
+// 45 min members). Numbers only (C18).
+function RideFee({ fee }) {
+  if (!fee) return null;
+  const member = fee.member_over_minutes
+    ? `Members: ${fee.member_over_minutes} min over ${fee.member_included} = ${dollars(fee.member_extra)} extra.`
+    : `Members: ${fee.member_included} min included, $0 extra.`;
+  return (
+    <p id="ride-fee">
+      Bike leg {fee.bike_minutes} min: {fee.pass_over_minutes} min over {fee.pass_included} ={" "}
+      {dollars(fee.pass_extra)} extra on a single ride or day pass. {member}
+    </p>
+  );
+}
+
 export default function App() {
   const [liveStatus, setLiveStatus] = useState("");
   const [origin, setOrigin] = useState("");
@@ -279,6 +409,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [plan, setPlan] = useState(null);
   const [navigating, setNavigating] = useState(false);
+  const [nearDock, setNearDock] = useState(null);     // "pick" | "drop": rider is at a dock, show the buttons
   const [arrived, setArrived] = useState(false);
   const [banner, setBanner] = useState(null);
   const [log, setLog] = useState([]);
@@ -290,6 +421,9 @@ export default function App() {
   const [speechOk, setSpeechOk] = useState(speechRecognitionSupported);
   const [listening, setListening] = useState(null);
   const [spoken, setSpoken] = useState({ origin: 0, destination: 0 });
+  const [loadingDock, setLoadingDock] = useState(null);
+  const [walking, setWalking] = useState(false);       // showing the "just walk" route
+  const [loadingWalk, setLoadingWalk] = useState(false);
 
   const here = useRef(null);
   const originPicked = useRef(null);
@@ -301,6 +435,7 @@ export default function App() {
   const navEl = useRef(null);
   const recRef = useRef(null);
   const listeningRef = useRef(null);
+  const resumeRef = useRef(null);
   const guideRef = useRef(null);
   const audioRef = useRef(audioOn);
   const wakeRef = useRef(null);
@@ -436,8 +571,43 @@ export default function App() {
     drawRoute(mapEl.current, dotsFor(p, end, p.origin), p.route);
   }
 
+  // Swap between the bike plan and the "just walk" route (fetched once, on the first tap).
+  async function toggleWalk() {
+    const t = trip.current;
+    if (!t || navigating) return;
+    if (walking) {
+      setWalking(false);
+      showPlan(t.plan, t.end);
+      return;
+    }
+    if (!t.walk) {
+      setLoadingWalk(true);
+      try {
+        const r = await post("/api/walk-route", {
+          origin: { lat: t.base.origin.lat, lon: t.base.origin.lon },
+          destination: t.destination,
+        });
+        t.walk = { ...r.route[0], minutes: t.base.just_walk.minutes };
+      } catch (err) {
+        setError(`Couldn't load the walking route: ${err.message}`);
+        return;
+      } finally {
+        setLoadingWalk(false);
+      }
+    }
+    if (trip.current !== t) return;
+    setWalking(true);
+    setLink(gmapsHref(t.base.origin, t.base.destination, "walking"));
+    drawRoute(mapEl.current, [[t.base.origin, "#111", "Start"], [t.base.destination, "#b42318", "Destination"]], [t.walk]);
+  }
+
   useEffect(() => {
-    if (plan) showPlan(plan, trip.current?.end || plan.end_dock);
+    if (plan && !nav.current) showPlan(plan, trip.current?.end || plan.end_dock);
+    if (plan && resumeRef.current) {
+      const saved = resumeRef.current;
+      resumeRef.current = null;
+      mapReady().then(() => { if (trip.current) startNav(saved); });
+    }
     // Draw once when a plan arrives. Later redraws go through the nav helpers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan]);
@@ -463,6 +633,18 @@ export default function App() {
     return () => navigator.geolocation.clearWatch(watch);
   }, [plan, navigating]);
 
+  // A reload mid-ride: bring the trip back where it was (J3).
+  useEffect(() => {
+    const saved = loadRide();
+    if (!saved) return;
+    trip.current = { ...saved.trip, routes: {} };
+    resumeRef.current = saved;
+    if (saved.speed) setSpeed(saved.speed);
+    setOrigin(saved.trip.fields?.origin || saved.trip.base?.origin?.label || "");
+    setDestination(saved.trip.fields?.destination || saved.trip.plan.destination?.label || "");
+    setPlan(saved.trip.plan);
+  }, []);
+
   function locate() {
     setOrigin("Finding you…");
     setLocated(false);
@@ -483,8 +665,10 @@ export default function App() {
   function stopNav() {
     if (nav.current) clearInterval(nav.current.timer);
     nav.current = null;
+    clearRide();
     removeTracker();
     setNavigating(false);
+    setNearDock(null);
     setArrived(false);
     setDockArrived(false);
     setBanner(null);
@@ -511,15 +695,19 @@ export default function App() {
       return;
     }
     setBusy(true);
+    setWalking(false);
     try {
       const p = await post("/api/plan", {
         origin: start,
         destination: destPicked.current || { address: destination.trim() },
       });
       trip.current = {
+        base: p,
         plan: p,
         end: p.end_dock,
         destination: { lat: p.destination.lat, lon: p.destination.lon },
+        routes: { [p.end_dock.station_id]: p.route.slice(1) },
+        fields: { origin, destination },   // the address boxes as typed, refilled after a reload
       };
       guideRef.current = createGuide(p.route?.[1], p.end_dock);
       setDockArrived(false);
@@ -531,6 +719,42 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  // The rider picked another drop-off dock: fetch its bike and walk legs (once), then show that plan.
+  async function pickEnd(dock) {
+    const t = trip.current;
+    if (!t || navigating || dock.station_id === t.end.station_id || loadingDock) return;
+    const base = t.base;
+    let legs = t.routes[dock.station_id];
+    if (!legs) {
+      setLoadingDock(dock.station_id);
+      try {
+        const r = await post("/api/end-route", {
+          start: { lat: base.start_dock.lat, lon: base.start_dock.lon },
+          station_id: dock.station_id,
+          destination: t.destination,
+        });
+        legs = r.route.map((leg, k) => ({ ...leg, minutes: k ? dock.walk_minutes : dock.bike_minutes }));
+        t.routes[dock.station_id] = legs;
+      } catch (err) {
+        setError(`Couldn't load the route to ${dock.name}: ${err.message}`);
+        return;
+      } finally {
+        setLoadingDock(null);
+      }
+    }
+    if (trip.current !== t) return;
+    const view = {
+      ...base,
+      end_dock: dock,
+      route: [base.route[0], ...legs],
+      total_minutes: base.start_dock.walk_minutes + dock.bike_minutes + dock.walk_minutes,
+    };
+    t.plan = view;
+    t.end = dock;
+    setError("");
+    setPlan(view);
   }
 
   function redrawNav() {
@@ -552,6 +776,7 @@ export default function App() {
   function finishNav(leg) {
     clearInterval(nav.current.timer);
     nav.current.timer = null;
+    clearRide();
     moveTracker(leg.pts[leg.pts.length - 1], 0, true);
     setArrived(true);
     setBanner({
@@ -569,6 +794,9 @@ export default function App() {
   function applyReroute(r) {
     const n = nav.current;
     const prev = trip.current?.end?.station_id;
+    n.atDock = false;
+    n.notice = null;
+    setNearDock(null);
     const dock = r.new_end_dock;
     trip.current.end = dock;
     const doneLegs = n.legs.slice(0, n.i).map((l) => ({ ...l, done: true }));
@@ -595,6 +823,115 @@ export default function App() {
       setDockArrived(false);
       say(routeRerouteLine(guideRef.current));
     }
+    saveRide(trip.current, n, speedRef.current);
+  }
+
+  // At the pick-up dock the rider tapped "No bike": never use that dock again this ride, and plan again
+  // from here (new pick-up dock with bikes + the walk to it, and the best drop-off from there).
+  async function noBike() {
+    const n = nav.current;
+    const t = trip.current;
+    if (!n || !t || n.busy) return;
+    const dock = t.plan.start_dock;
+    if (!n.reported.includes(dock.station_id)) n.reported.push(dock.station_id);
+    n.busy = true;
+    setNearDock(null);
+    saveRide(t, n, speedRef.current);
+    try {
+      const r = await post("/api/reroute-start", {
+        position: { lat: n.pos[0], lon: n.pos[1] },
+        station_id: dock.station_id,
+        destination: t.destination,
+        exclude: n.reported,
+      });
+      if (nav.current !== n) return;
+      if (!r.reroute) {
+        logLine(r.warning, "reroute");
+        setBanner((b) => ({ ...(b || {}), reroute: true, arrow: "⚠", dist: "No bike", text: r.warning, then: "" }));
+        n.rerouteUntil = performance.now() + 6000;
+        setNearDock("pick");
+        return;
+      }
+      applyStartPlan(n, t, r);
+    } catch (err) {
+      if (nav.current !== n) return;
+      logLine(`Couldn't find another dock: ${err.message}`, "reroute");
+      setNearDock("pick");
+    } finally {
+      n.busy = false;
+    }
+  }
+
+  // A new pick-up dock (from "No bike" or the walking check): new walk, ride and drop-off; save it.
+  function applyStartPlan(n, t, r) {
+    const p = {
+      ...r.plan,
+      origin: t.plan.origin,
+      destination: { ...r.plan.destination, label: t.plan.destination.label },
+    };
+    trip.current = { ...t, base: p, plan: p, end: p.end_dock, routes: { [p.end_dock.station_id]: p.route.slice(1) } };
+    guideRef.current = createGuide(p.route[1], p.end_dock);   // the bike leg changed with the new pick-up dock
+    n.legs = [
+      prepLeg(p.route[0], `Pick up a bike at ${p.start_dock.name}`),
+      prepLeg(p.route[1], `Dock your bike at ${p.end_dock.name}`),
+      prepLeg(p.route[2], `You've arrived at ${p.destination.label || "your destination"}`),
+    ];
+    n.i = 0;
+    n.d = 0;
+    n.atDock = false;
+    n.answered = null;
+    n.rerouteUntil = performance.now() + 3500;
+    setBanner((b) => ({ ...(b || {}), reroute: true, arrow: "⟳", dist: "Rerouting", text: r.reason, then: "" }));
+    logLine(`Rerouted: ${r.reason}`, "reroute");
+    setPlan(p);
+    redrawNav();
+    setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, p.start_dock, "walking"));
+    saveRide(trip.current, n, speedRef.current);
+  }
+
+  // While walking to the pick-up dock: every 30 s, keep it or switch (same rule as the drop-off check).
+  async function checkStart() {
+    const n = nav.current;
+    const t = trip.current;
+    n.lastStartCheck = performance.now();
+    n.checkingStart = true;
+    try {
+      const r = await post("/api/reroute-start", {
+        position: { lat: n.pos[0], lon: n.pos[1] },
+        station_id: t.plan.start_dock.station_id,
+        destination: t.destination,
+        exclude: n.reported,
+        walking: true,
+      });
+      // Skip if the ride ended, the rider reached the dock, or "No bike" already moved them meanwhile.
+      if (nav.current !== n || n.i !== 0 || n.atDock || n.busy || trip.current !== t) return;
+      if (r.reroute) applyStartPlan(n, t, r);
+    } catch (err) {
+      if (nav.current === n) logLine(`Couldn't check your pick-up dock: ${err.message}`, "reroute");
+    } finally {
+      n.checkingStart = false;
+    }
+  }
+
+  // At the drop-off dock the rider tapped "Dock is full": reroute now, and never offer it again.
+  function dockFull() {
+    const n = nav.current;
+    if (!n || n.busy) return;
+    const id = trip.current.end.station_id;
+    if (!n.reported.includes(id)) n.reported.push(id);
+    n.dockFull = true;
+    setNearDock(null);
+    saveRide(trip.current, n, speedRef.current);
+  }
+
+  // "Got a bike" / "End ride": the rider is through this dock; the next leg starts.
+  function dockDone() {
+    const n = nav.current;
+    if (!n) return;
+    n.answered = n.i === 0 ? trip.current.plan.start_dock.station_id : trip.current.end.station_id;
+    n.atDock = false;
+    n.d = n.legs[n.i].total;
+    setNearDock(null);
   }
 
   async function checkDock() {
@@ -603,20 +940,38 @@ export default function App() {
     n.checking = true;
     n.lastCheck = performance.now();
     const pretend = n.pretendFull;
+    const full = n.dockFull;
     n.pretendFull = false;
+    n.dockFull = false;
+    if (full) n.busy = true;
     try {
       const r = await post("/api/reroute", {
         position: { lat: n.pos[0], lon: n.pos[1] },
         station_id: trip.current.end.station_id,
         destination: trip.current.destination,
         pretend_full: pretend,
+        dock_full: full,
+        exclude: n.reported,
       });
-      if (!nav.current) return;
+      if (nav.current !== n) return;
       if (r.reroute) applyReroute(r);
-      else logLine(`Checked ${trip.current.end.name}: ${r.docks_now} open docks. ${r.warning || "Keep going."}`);
+      else {
+        const note = r.warning || "";
+        logLine(`Checked ${trip.current.end.name}: ${r.docks_now} open docks. ${note || "Keep going."}`);
+        // Very low dock: a banner the first time, and again only when the % (the text) changes.
+        if (note && note !== n.notice) {
+          n.rerouteUntil = performance.now() + 6000;
+          setBanner((b) => ({ ...(b || {}), reroute: true, arrow: "⚠", dist: "Your dock", text: note, then: "" }));
+        }
+        n.notice = note || null;
+        if (full) setNearDock("drop");      // nowhere else: let the rider end the ride here
+      }
     } catch (err) {
-      if (nav.current) logLine(`Dock check failed: ${err.message}`);
+      if (nav.current !== n) return;
+      logLine(`Dock check failed: ${err.message}`);
+      if (full) setNearDock("drop");        // show the buttons again so the rider can retry
     } finally {
+      if (full) n.busy = false;
       if (nav.current) nav.current.checking = false;
     }
   }
@@ -629,7 +984,7 @@ export default function App() {
     n.last = now;
     const spd = Number(speedRef.current);
     let leg = n.legs[n.i];
-    n.d += (leg.total / leg.seconds) * dt * spd;
+    if (!n.atDock) n.d += (leg.total / leg.seconds) * dt * spd;
 
     if (n.d >= leg.total) {
       if (leg.mode === "BICYCLE") {
@@ -647,6 +1002,14 @@ export default function App() {
       redrawNav();
     }
 
+    // Within ~40 m of the pick-up or drop-off dock: wait there for "Got a bike" / "No bike" or
+    // "End ride" / "Dock is full" (the simulation stands still until the rider taps one).
+    const dockId = n.i === 0 ? trip.current.plan.start_dock.station_id : trip.current.end.station_id;
+    if (n.i < 2 && !n.atDock && n.answered !== dockId && !n.busy && !n.dockFull && leg.total - n.d < 40) {
+      n.d = Math.max(0, leg.total - 40);
+      n.atDock = true;
+      setNearDock(n.i === 0 ? "pick" : "drop");
+    }
     const { pos, heading } = pointAt(leg, n.d);
     moveTracker(pos, heading, true);
     n.pos = pos;
@@ -675,31 +1038,49 @@ export default function App() {
       return base;
     });
 
-    if (leg.mode === "BICYCLE" && !n.checking && (now - n.lastCheck > 15000 || n.pretendFull)) checkDock();
+    if (n.i === 0 && !n.atDock && !n.busy && !n.checkingStart && now - n.lastStartCheck > START_CHECK_MS) {
+      checkStart();
+    }
+    if (leg.mode === "BICYCLE" && !n.checking && (now - n.lastCheck > 15000 || n.pretendFull || n.dockFull)) {
+      checkDock();
+    }
     if (leg.mode === "BICYCLE") {
       const ev = notePosition(guideRef.current, pos[0], pos[1], { trusted: true });
       applyGuide(ev, pos);
     }
+    if (now - n.lastSave > SAVE_EVERY_MS) {
+      n.lastSave = now;
+      saveRide(trip.current, n, speedRef.current);
+    }
   }
 
-  function createNav() {
+  // saved: a ride brought back from localStorage after a reload.
+  function createNav(saved) {
     const t = trip.current;
     if (!t?.plan?.route || t.plan.route.length < 3) return null;
     const p = t.plan;
     return {
-      legs: [
+      legs: saved ? saved.nav.legs : [
         prepLeg(p.route[0], `Pick up a bike at ${p.start_dock.name}`),
         prepLeg(p.route[1], `Dock your bike at ${p.end_dock.name}`),
         prepLeg(p.route[2], `You've arrived at ${p.destination.label || "your destination"}`),
       ],
-      i: 0,
-      d: 0,
+      i: saved ? saved.nav.i : 0,
+      d: saved ? saved.nav.d : 0,
       last: performance.now(),
-      lastCheck: 0,
+      lastCheck: -Infinity,         // a resumed ride checks its drop-off dock straight away
+      lastStartCheck: saved ? -Infinity : performance.now(),   // ...and its pick-up dock; a new plan is fresh
+      checkingStart: false,
+      lastSave: 0,
       checking: false,
       pretendFull: false,
+      dockFull: false,
+      atDock: false,
+      busy: false,
+      reported: saved ? [...(saved.nav.reported || [])] : [],   // station ids tapped "No bike" / "Dock is full"
+      answered: saved ? saved.nav.answered : null,
       rerouteUntil: 0,
-      origin: p.origin,
+      origin: saved ? saved.nav.origin : p.origin,
     };
   }
 
@@ -722,21 +1103,30 @@ export default function App() {
     }
   }
 
-  function startNav() {
+  // saved: a ride brought back from localStorage after a reload.
+  function startNav(saved) {
     armSpeech();
-    if (!trip.current) return;
+    const t = trip.current;
+    if (!t) return;
     if (nav.current?.timer) return;
-    if (!nav.current) nav.current = createNav();
+    // A resumed ride always rebuilds from what was saved; otherwise reuse a nav that GPS guidance created.
+    if (saved || !nav.current) nav.current = createNav(saved);
     if (!nav.current) return;
     if (!guideRef.current || guideRef.current.arrived) {
-      guideRef.current = createGuide(trip.current.plan.route[1], trip.current.end);
+      guideRef.current = createGuide(t.plan.route[1], t.end);
     }
     setLog([]);
     setNavigating(true);
     setArrived(false);
     setDockArrived(false);
-    logLine("Navigation started.");
-    say(routeStartLine(guideRef.current));
+    setNearDock(null);
+    logLine(saved ? "Ride resumed after the page reloaded." : "Navigation started.");
+    if (saved) {
+      redrawNav();
+      setLink(gmapsHref(t.plan.start_dock, t.end));
+    } else {
+      say(routeStartLine(guideRef.current));
+    }
     nav.current.timer = setInterval(navTick, 100);
     navTick();
     navEl.current?.scrollIntoView({ behavior: "smooth" });
@@ -775,6 +1165,11 @@ export default function App() {
   };
 
   const end = trip.current?.end || plan?.end_dock;
+  const base = trip.current?.base || plan;
+  // Server order: the suggested dock, then the rest best first (expected time; near-ties by %, then walk).
+  const endDocks = base
+    ? [base.end_dock, ...(base.other_end_docks || []), ...(base.sure_end_dock ? [base.sure_end_dock] : [])]
+    : [];
   const destName = plan?.destination.label || "your destination";
   const route = plan?.route || [];
 
@@ -849,23 +1244,66 @@ export default function App() {
 
         {plan ? (
           <div id="plan-result">
-            {plan.at_risk ? (
-              <p id="alert">Heads up: every dock near your destination may be full when you arrive.</p>
+            {base.just_walk && !navigating ? (
+              <JustWalk
+                walk={base.just_walk}
+                bikeMinutes={base.expected_minutes}
+                chosen={walking}
+                loading={loadingWalk}
+                onPick={toggleWalk}
+              />
             ) : null}
-            <div id="overview" hidden={navigating}>
+            {walking ? (
+              <div id="walk-overview">
+                <WeatherNote weather={base.weather} />
+                <p className="eta">Arrive around {clock(base.just_walk.minutes)}</p>
+                <p className="muted">{mins(base.just_walk.minutes)} walk, no bike</p>
+                <ol className="steps">
+                  <Step text={`Walk ${mins(base.just_walk.minutes)} to ${destName}`} turns={trip.current?.walk?.steps} />
+                </ol>
+              </div>
+            ) : null}
+            {plan.at_risk && !walking ? (
+              <p id="alert">Heads up: every dock near your destination has under a 50% chance of room when you arrive.</p>
+            ) : null}
+            {base.sure_end_dock && !walking && !navigating && end.station_id !== base.sure_end_dock.station_id ? (
+              <p id="sure-dock">
+                {base.sure_end_dock.name} has a {base.sure_end_dock.chance_label} chance of room,{" "}
+                {mins(base.sure_end_dock.walk_minutes)} walk to {destName}.{" "}
+                <button type="button" onClick={() => pickEnd(base.sure_end_dock)} disabled={!!loadingDock}>
+                  Use {base.sure_end_dock.name}
+                </button>
+              </p>
+            ) : null}
+            {base.start_at_risk && !walking && !navigating ? (
+              <p id="start-alert">
+                Heads up: {base.start_dock.name} has a {base.start_dock.chance_label} chance of a bike when you get there.
+                {base.start_dock.backup ? ` If it's empty, walk on to ${base.start_dock.backup.name}.` : ""}
+              </p>
+            ) : null}
+            <div id="overview" hidden={navigating || walking}>
+              {navigating || walking ? null : <WeatherNote weather={base.weather} />}
               <p id="eta">Arrive around {clock(plan.total_minutes)}</p>
               <p id="eta-sub" className="muted">{mins(plan.total_minutes)} total · walk, bike, walk</p>
+              <RideFee fee={end.ride_fee} />
               <ol id="steps">
                 <Step
                   text={`Walk ${mins(plan.start_dock.walk_minutes)} to ${plan.start_dock.name}`}
-                  detail={`${plan.start_dock.bikes} bikes available${plan.start_dock.ebikes ? ` (${plan.start_dock.ebikes} electric)` : ""}`}
+                  detail={`${plan.start_dock.bikes} bikes now${plan.start_dock.ebikes ? ` (${plan.start_dock.ebikes} electric)` : ""}`}
                   turns={route[0]?.steps}
-                />
-                <Step
-                  text={`Bike ${mins(end.bike_minutes)} to ${end.name}`}
-                  detail={`About ${Math.round(end.predicted_docks_on_arrival)} open docks expected when you get there`}
-                  turns={route[1]?.steps}
-                />
+                >
+                  <StartChance dock={plan.start_dock} />
+                </Step>
+                <Step text={`Bike ${mins(end.bike_minutes)} to ${end.name}`} turns={route[1]?.steps}>
+                  <DockPicker
+                    docks={endDocks}
+                    suggestedId={base.end_dock.station_id}
+                    chosenId={end.station_id}
+                    walkToStart={base.start_dock.walk_minutes}
+                    loadingId={loadingDock}
+                    onPick={pickEnd}
+                  />
+                </Step>
                 <Step
                   text={`Walk ${mins(end.walk_minutes)} to ${destName}`}
                   turns={route[2]?.steps}
@@ -890,21 +1328,31 @@ export default function App() {
               </div>
             </div>
 
+            {navigating && nearDock ? (
+              <div id="at-dock">
+                <button type="button" className="ok" onClick={dockDone}>
+                  {nearDock === "pick" ? "Got a bike" : "End ride"}
+                </button>
+                <button type="button" className="bad" onClick={nearDock === "pick" ? noBike : dockFull}>
+                  {nearDock === "pick" ? "No bike" : "Dock is full"}
+                </button>
+              </div>
+            ) : null}
             <div id="map" ref={mapEl} />
             <p id="beta" className="muted" hidden={!route.some((leg) => leg.steps?.length)}>
               Walking and bike directions are in beta. Watch for missing sidewalks or bike lanes.
             </p>
 
             <div className="row" id="nav-controls">
-              <button type="button" id="start-nav" className="primary" hidden={navigating} onClick={startNav}>
+              <button type="button" id="start-nav" className="primary" hidden={navigating || walking} onClick={() => startNav()}>
                 Start navigation (simulated)
               </button>
               {import.meta.env.DEV ? (
-                <button type="button" id="simulate-ride" hidden={navigating} onClick={simulateRide}>
+                <button type="button" id="simulate-ride" hidden={navigating || walking} onClick={simulateRide}>
                   Simulate ride
                 </button>
               ) : null}
-              <label className="row speed">
+              <label className="row speed" hidden={walking}>
                 Speed
                 <select id="speed" value={speed} onChange={(e) => setSpeed(e.target.value)}>
                   <option value="10">10×</option>
@@ -935,7 +1383,7 @@ export default function App() {
                 <li key={i} className={line.cls || undefined}>{line.text}</li>
               ))}
             </ol>
-            <p><a id="gmaps" href={link} target="_blank" rel="noopener">Open the bike ride in Google Maps</a></p>
+            <p><a id="gmaps" href={link} target="_blank" rel="noopener">Open the {walking ? "walk" : "bike ride"} in Google Maps</a></p>
           </div>
         ) : null}
         <p id="plan-error" hidden={!error}>{error}</p>

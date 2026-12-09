@@ -1,6 +1,7 @@
 body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
+h1 { color: #1d4ed8; }
 [hidden] { display: none !important; }
-.muted { color: #666; }
+.muted { color: #444; }
 #live-planner { margin-top: 1rem; }
 form { display: grid; gap: 0.8rem; margin-top: 1rem; }
 label { display: grid; gap: 0.3rem; font-weight: 600; }
@@ -11,14 +12,44 @@ input.located { background: #eef6ff; color: #1d4ed8; }
 button { padding: 0.55rem 0.9rem; font-size: 1rem; border-radius: 8px; border: 1px solid #bbb; background: #fff; cursor: pointer; }
 button.primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; font-weight: 600; }
 button:disabled { opacity: 0.5; cursor: default; }
-#eta { font-size: 1.6rem; font-weight: 700; margin: 1.2rem 0 0.2rem; }
-#eta-sub { margin: 0 0 1rem; }
-#steps { padding-left: 1.3rem; display: grid; gap: 0.5rem; }
-#steps .detail { color: #666; font-size: 0.9rem; }
-#steps .turns { margin: 0.3rem 0 0; padding-left: 1.1rem; font-size: 0.9rem; color: #333; display: grid; gap: 0.15rem; }
-#steps .turns .dist { color: #888; }
-#steps details summary { cursor: pointer; color: #1d4ed8; font-size: 0.9rem; }
+#eta, .eta { font-size: 1.6rem; font-weight: 700; margin: 1.2rem 0 0.2rem; }
+#weather { margin: 1rem 0 0; line-height: 1.45; }
+#weather.caution { padding: 0.7rem 0.9rem; border-radius: 8px; background: #fffaeb; color: #7a4b08; }
+#weather + #eta, #weather + .eta { margin-top: 0.35rem; }
+#eta-sub, .eta + .muted { margin: 0 0 1rem; }
+#steps, .steps { padding-left: 1.3rem; display: grid; gap: 0.5rem; }
+#steps .detail, .steps .detail { color: #333; font-size: 0.9rem; }
+#steps .turns, .steps .turns { margin: 0.3rem 0 0; padding-left: 1.1rem; font-size: 0.9rem; color: #333; display: grid; gap: 0.15rem; }
+#steps .turns .dist, .steps .turns .dist { color: #888; }
+#steps details summary, .steps details summary { cursor: pointer; color: #1d4ed8; font-size: 0.9rem; }
+#dock-picker { display: grid; gap: 0.4rem; margin: 0.5rem 0 0.4rem; }
+#dock-picker .dock { display: flex; align-items: center; gap: 0.8rem; width: 100%; text-align: left;
+                     padding: 0.6rem 0.8rem; border: 1px solid #ddd; border-radius: 10px; background: #fff; }
+#dock-picker .dock:hover { border-color: #93b4f5; }
+#dock-picker .dock.chosen { border: 2px solid #1d4ed8; padding: calc(0.6rem - 1px) calc(0.8rem - 1px); background: #f5f8ff; }
+#dock-picker .dock-main { flex: 1; display: grid; gap: 0.15rem; min-width: 0; }
+#dock-picker .dock-name { font-weight: 600; font-size: 0.95rem; }
+#dock-picker .dock-sub { color: #333; font-size: 0.85rem; }
+#dock-picker .badge { margin-left: 0.4rem; padding: 0.1rem 0.45rem; border-radius: 6px; background: #e0e9ff;
+                      color: #1d4ed8; font-size: 0.75rem; font-weight: 600; vertical-align: 1px; }
+#dock-picker .dock-pct { font-size: 1.15rem; font-weight: 700; }
+#dock-picker .dock-pct.good { color: #067647; }
+#dock-picker .dock-pct.fair { color: #b54708; }
+#dock-picker .dock-pct.poor { color: #b42318; }
+#dock-picker .dock-note { margin: 0; color: #444; font-size: 0.8rem; }
 #map { height: 380px; border-radius: 10px; margin: 0.6rem 0; }
+#start-alert { padding: 0.7rem 0.9rem; border-radius: 8px; background: #fffaeb; color: #b54708; font-weight: 600; }
+#start-chance { display: flex; align-items: baseline; gap: 0.5rem; margin: 0.3rem 0; color: #333; font-size: 0.85rem; }
+#start-chance .dock-pct { font-size: 1.05rem; font-weight: 700; }
+#start-chance .dock-pct.good { color: #067647; }
+#start-chance .dock-pct.fair { color: #b54708; }
+#start-chance .dock-pct.poor { color: #b42318; }
+#just-walk { display: flex; align-items: center; justify-content: space-between; gap: 0.8rem; margin: 0.6rem 0;
+  padding: 0.7rem 0.9rem; border: 1px solid #d0d5dd; border-radius: 10px; }
+#just-walk.suggested { border: 2px solid #067647; background: #f3fbf6; }
+#just-walk .badge { margin-left: 0.4rem; padding: 0.1rem 0.45rem; border-radius: 6px; background: #d1fadf;
+  color: #067647; font-size: 0.75rem; font-weight: 600; }
+#just-walk .muted { font-size: 0.85rem; }
 #alert { padding: 0.7rem 0.9rem; border-radius: 8px; background: #fef3f2; color: #b42318; font-weight: 600; }
 #beta { font-size: 0.8rem; }
 
@@ -46,3 +77,10 @@ button:disabled { opacity: 0.5; cursor: default; }
 #nav-log li.reroute { color: #b42318; font-weight: 600; }
 .speed { font-weight: 400; }
 #audio-toggle { font-size: 1.25rem; padding: 0.9rem 1.2rem; }
+#at-dock { display: flex; gap: 0.6rem; margin-top: 0.6rem; }
+#at-dock button { flex: 1; padding: 1.1rem; font-size: 1.15rem; font-weight: 600; color: #fff; border: none; border-radius: 12px; }
+#at-dock .ok { background: #0f5132; }
+#at-dock .bad { background: #b42318; }
+#sure-dock { padding: 0.7rem 0.9rem; border-radius: 8px; background: #ecfdf3; color: #0f5132; }
+#sure-dock button { margin-left: 0.3rem; }
+#ride-fee { margin: -0.6rem 0 1rem; padding: 0.5rem 0.8rem; border-radius: 8px; background: #f2f4f7; color: #333; font-size: 0.9rem; }

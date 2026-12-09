@@ -1,9 +1,8 @@
 """Tandem: Flask backend for the one-page app.
 
-Serves the built React page, a small sample from the stations table, and /api/check, which
-applies model v1 (app/model.py) to the rider's destination dock.
+Serves the built React page and a small sample from the stations table (/api/sample, /api/docks).
 
-Live routes (/api/live, /api/plan, /api/reroute) use the in-memory Citi Bike feed
+Live routes (/api/live, /api/plan, /api/reroute, /api/reroute-start) use the in-memory Citi Bike feed
 (app/live.py), which a background thread keeps current. Set LIVE_FEED=0 to turn it off.
 """
 
@@ -11,16 +10,15 @@ import os
 import threading
 import time
 from collections import defaultdict, deque
-from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
 
 from app import budget, db
 from app.live import feed
-from app.model import MINUTES_AHEAD, decide, minutes_after_4pm, predict_docks
-from app.planner import check_reroute, plan_trip
+from app.planner import check_reroute, end_route, plan_trip, recheck_start, reroute_start, walk_route
 from app.routing import geocode, geocode_place_id, get_router, google_key, meters_between, suggest
+from app.weather import attach_weather
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT / "frontend" / "dist"
@@ -73,61 +71,6 @@ def docks():
     return jsonify(rows)
 
 
-# The destination's latest recorded status, plus its free docks 15 minutes before that.
-LATEST_STATUS_SQL = """
-    SELECT s.name, s.capacity, s.lat::float AS lat, s.lon::float AS lon,
-           st.fetched_at, st.docks_available,
-           (SELECT e.docks_available FROM station_status e
-             WHERE e.station_id = s.station_id AND e.fetched_at <= st.fetched_at - interval '15 minutes'
-             ORDER BY e.fetched_at DESC LIMIT 1) AS docks_15_ago
-    FROM stations s
-    JOIN station_status st ON st.station_id = s.station_id
-    WHERE s.station_id = %(station_id)s
-    ORDER BY st.fetched_at DESC
-    LIMIT 1
-"""
-
-
-def km_between(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Straight-line (haversine) distance in km."""
-    lat1, lon1, lat2, lon2 = map(radians, (lat1, lon1, lat2, lon2))
-    h = sin((lat2 - lat1) / 2) ** 2 + cos(lat1) * cos(lat2) * sin((lon2 - lon1) / 2) ** 2
-    return 2 * 6371 * asin(sqrt(h))
-
-
-@app.post("/api/check")
-def check():
-    """Rider's location + destination dock -> model v1 prediction -> pick a new dock or head there."""
-    body = request.get_json(silent=True) or {}
-    try:
-        lat, lon = float(body["lat"]), float(body["lon"])
-        station_id = str(body["station_id"])
-    except (KeyError, TypeError, ValueError):
-        return jsonify(error="Send lat, lon and station_id."), 400
-    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-        return jsonify(error="lat/lon out of range."), 400
-
-    try:
-        rows = db.fetch_all(LATEST_STATUS_SQL, {"station_id": station_id})
-    except Exception as exc:
-        return jsonify(error=str(exc)), 503
-    if not rows:
-        return jsonify(error="No recorded status for that dock."), 404
-    s = rows[0]
-
-    change_15 = 0 if s["docks_15_ago"] is None else s["docks_available"] - s["docks_15_ago"]
-    predicted = predict_docks(s["docks_available"], change_15, s["capacity"], minutes_after_4pm(s["fetched_at"]))
-    return jsonify(
-        dock=s["name"],
-        as_of=s["fetched_at"].isoformat(),
-        docks_now=s["docks_available"],
-        predicted_docks=round(predicted, 1),
-        minutes_ahead=MINUTES_AHEAD,
-        km_from_you=round(km_between(lat, lon, s["lat"], s["lon"]), 2),
-        **decide(predicted),
-    )
-
-
 # ---- live data ---------------------------------------------------------------
 
 if os.environ.get("LIVE_FEED", "1") == "1":
@@ -155,6 +98,12 @@ def _rate_limited(bucket: str = "api") -> bool:
         return False
 
 
+def _body() -> dict:
+    """The JSON request body as a dict; anything else (a number, a list, bad JSON) counts as empty."""
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
 def _point(obj) -> tuple[float, float]:
     """{lat, lon} -> (lat, lon), validated. Raises ValueError."""
     if not isinstance(obj, dict):
@@ -163,6 +112,22 @@ def _point(obj) -> tuple[float, float]:
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         raise ValueError("lat/lon out of range")
     return lat, lon
+
+
+MAX_EXCLUDE = 50
+
+
+def _exclude(body) -> frozenset[str]:
+    """Station ids the rider reported this ride ("No bike" / "Dock is full"). Raises ValueError."""
+    raw = body.get("exclude") or []
+    if not isinstance(raw, list) or len(raw) > MAX_EXCLUDE:
+        raise ValueError(f"exclude must be a list of up to {MAX_EXCLUDE} station ids")
+    out = set()
+    for sid in raw:
+        if not isinstance(sid, str) or not 0 < len(sid) <= 64:
+            raise ValueError("each excluded station id must be a string of 1-64 characters")
+        out.add(sid)
+    return frozenset(out)
 
 
 class PlaceNotFound(Exception):
@@ -214,8 +179,10 @@ def config():
 
 @app.get("/api/live")
 def live():
-    """How fresh the in-memory Citi Bike data is."""
-    return jsonify({**feed.summary(), "google_maps": bool(google_key()), "google_budget": budget.summary()})
+    """How fresh the in-memory Citi Bike data is, and which commit is deployed (Railway sets
+    RAILWAY_GIT_COMMIT_SHA), so the after-deploy check (scripts/smoke.py) knows the new version is live."""
+    return jsonify({**feed.summary(), "google_maps": bool(google_key()), "google_budget": budget.summary(),
+                    "version": os.environ.get("RAILWAY_GIT_COMMIT_SHA", "")[:12]})
 
 
 @app.get("/api/live/docks")
@@ -257,7 +224,7 @@ def geocode_address():
     """Address text -> lat/lon (Google Geocoding with a key, else OpenStreetMap)."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
-    address = str((request.get_json(silent=True) or {}).get("address", "")).strip()
+    address = str(_body().get("address", "")).strip()
     if not address or len(address) > 200:
         return jsonify(error="Send an address (up to 200 characters)."), 400
     try:
@@ -289,7 +256,7 @@ def place_details():
     """{place_id} of a picked Google suggestion -> {lat, lon, label, address} (address has the ZIP)."""
     if _rate_limited("suggest"):
         return jsonify(error="Too many requests; wait a minute."), 429
-    place_id = str((request.get_json(silent=True) or {}).get("place_id", "")).strip()
+    place_id = str(_body().get("place_id", "")).strip()
     if not place_id or len(place_id) > 300:
         return jsonify(error="Send a place_id."), 400
     try:
@@ -301,12 +268,15 @@ def place_details():
 
 @app.post("/api/plan")
 def plan():
-    """origin / destination as {address} or {lat, lon} -> start dock, end dock and route."""
+    """origin / destination as {address} or {lat, lon} -> start dock, end dock and route.
+
+    A live forecast may add one weather note and prefer Just walk. If that request fails
+    or is slow, the plan is unchanged: no weather note and no error."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
     if (busy := _feed_ready()):
         return busy
-    body = request.get_json(silent=True) or {}
+    body = _body()
     try:
         origin, origin_label = _place(body.get("origin"))
         destination, dest_label = _place(body.get("destination"))
@@ -319,28 +289,92 @@ def plan():
     result = plan_trip(feed, get_router(), origin, destination)
     if "error" in result:
         return jsonify(result), 404
+    attach_weather(result, origin, destination)
     result["origin"] = {"lat": origin[0], "lon": origin[1], "label": origin_label}
     result["destination"] = {"lat": destination[0], "lon": destination[1], "label": dest_label}
     return jsonify(result)
 
 
-@app.post("/api/reroute")
-def reroute():
-    """Mid-ride: {position:{lat,lon}, station_id, destination:{lat,lon}} -> keep going or switch dock.
-
-    {"pretend_full": true} acts as if the dock just filled up (test page's reroute button)."""
+@app.post("/api/end-route")
+def chosen_end_route():
+    """The rider picked another drop-off dock: {start:{lat,lon}, station_id, destination:{lat,lon}}
+    -> bike and walk legs to it."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
-    body = request.get_json(silent=True) or {}
+    body = _body()
+    try:
+        start, destination = _point(body.get("start")), _point(body.get("destination"))
+        station_id = str(body["station_id"])
+    except (KeyError, TypeError, ValueError) as exc:
+        return jsonify(error=f"Send start, destination and station_id ({exc})."), 400
+    if (busy := _feed_ready()):
+        return busy
+    result = end_route(feed, get_router(), start, station_id, destination)
+    return jsonify(result), 404 if "error" in result else 200
+
+
+@app.post("/api/walk-route")
+def just_walk_route():
+    """The rider chose "just walk": {origin:{lat,lon}, destination:{lat,lon}} -> one walking leg."""
+    if _rate_limited():
+        return jsonify(error="Too many requests; wait a minute."), 429
+    body = _body()
+    try:
+        origin, destination = _point(body.get("origin")), _point(body.get("destination"))
+    except (KeyError, TypeError, ValueError) as exc:
+        return jsonify(error=f"Send origin and destination ({exc})."), 400
+    return jsonify(walk_route(get_router(), origin, destination))
+
+
+@app.post("/api/reroute")
+def reroute():
+    """Mid-ride: {position:{lat,lon}, station_id, destination:{lat,lon}, exclude?:[ids]} -> keep going
+    or switch dock.
+
+    {"dock_full": true}: the rider tapped "Dock is full" at the dock -> reroute now.
+    {"pretend_full": true}: the test page's "Pretend my dock filled up" button (same reroute).
+    exclude: docks the rider reported earlier this ride; never offered again."""
+    if _rate_limited():
+        return jsonify(error="Too many requests; wait a minute."), 429
+    body = _body()
     try:
         position, destination = _point(body.get("position")), _point(body.get("destination"))
         station_id = str(body["station_id"])
+        exclude = _exclude(body)
     except (KeyError, TypeError, ValueError) as exc:
         return jsonify(error=f"Send position, destination and station_id ({exc})."), 400
     if (busy := _feed_ready()):
         return busy
     return jsonify(check_reroute(feed, get_router(), position, station_id, destination,
-                                 pretend_full=body.get("pretend_full") is True))
+                                 pretend_full=body.get("pretend_full") is True,
+                                 dock_full=body.get("dock_full") is True, exclude=exclude))
+
+
+@app.post("/api/reroute-start")
+def reroute_pickup():
+    """At the pick-up dock, the rider tapped "No bike": {position:{lat,lon}, station_id,
+    destination:{lat,lon}, exclude?:[ids]} -> a new plan from where they stand (new pick-up dock with
+    bikes, walk to it, best drop-off), never using a reported dock.
+    walking: true -> the check while the rider walks to the dock: keep it unless the drop-off rule says
+    switch ({reroute: false, chance_bike} or the same reroute answer)."""
+    if _rate_limited():
+        return jsonify(error="Too many requests; wait a minute."), 429
+    body = _body()
+    try:
+        position, destination = _point(body.get("position")), _point(body.get("destination"))
+        station_id = str(body["station_id"])
+        exclude = _exclude(body)
+    except (KeyError, TypeError, ValueError) as exc:
+        return jsonify(error=f"Send position, destination and station_id ({exc})."), 400
+    if (busy := _feed_ready()):
+        return busy
+    walking = body.get("walking") is True
+    check = recheck_start if walking else reroute_start
+    result = check(feed, get_router(), position, station_id, destination, exclude)
+    if result.get("reroute"):
+        result["plan"]["origin"] = {"lat": position[0], "lon": position[1], "label": None}
+        result["plan"]["destination"] = {"lat": destination[0], "lon": destination[1], "label": None}
+    return jsonify(result)
 
 
 if __name__ == "__main__":

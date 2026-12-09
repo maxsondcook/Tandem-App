@@ -168,8 +168,17 @@ def _geocode_nominatim(address: str) -> dict | None:
     if not results:
         return None
     top = results[0]
-    label = top.get("name") or top.get("display_name", address).split(",")[0]
-    return {"lat": float(top["lat"]), "lon": float(top["lon"]), "label": label}
+    return {"lat": float(top["lat"]), "lon": float(top["lon"]), "label": nominatim_label(top, address)}
+
+
+def nominatim_label(top: dict, address: str) -> str:
+    """A place's name, or "7 East 8th Street" for an address (not just the house number "7")."""
+    if top.get("name"):
+        return top["name"]
+    parts = [p.strip() for p in top.get("display_name", address).split(",")]
+    if len(parts) > 1 and parts[0].replace("-", "").isdigit():
+        return f"{parts[0]} {parts[1]}"
+    return parts[0]
 
 
 def geocode(address: str, api_key: str | None = None) -> dict | None:

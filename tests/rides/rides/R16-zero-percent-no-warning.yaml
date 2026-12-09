@@ -1,0 +1,24 @@
+name: Riding to a 0% dock with nowhere else gets a warning
+covers: [G8]
+story: >
+  Same edge-of-the-map trip, but this time the only dock is about to be full (0%) rather than
+  closed. Every other dock has stopped taking bikes, so there is nothing to move to or offer: the
+  rider is warned, with the %, and keeps going (user, 2026-12-05: warn only when the dock is very
+  low, under 25%, and there is no other option).
+feed:
+  0: {S1: {returning: false}, S2: {returning: false}, S3: {returning: false}, S4: {returning: false},
+      S5: {returning: false}, E1: {returning: false}, E2: {returning: false}, E3: {returning: false},
+      E4: {returning: false}}
+  3: {X1: [12, 0]}
+chances:
+  3: {X1: 0}
+steps:
+  - plan: {from: work, to: edge}
+    expect: {status: 200, end_dock: X1, sure_end_dock: null}
+  - walk_to_bike:
+  - ride:
+    expect:
+      warnings: ["Your dock dropped to a 0% chance of room. No other dock nearby; keep going."]
+      offers: []
+      reroutes: []
+      arrived_at: X1

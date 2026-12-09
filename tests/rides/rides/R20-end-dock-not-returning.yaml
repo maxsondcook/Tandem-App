@@ -1,0 +1,11 @@
+name: Nearest drop-off dock isn't taking bikes
+covers: [C11]
+story: Work Corner has stopped taking returns. The plan skips it and ends at Work Next.
+feed:
+  0: {E1: {returning: false}}
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 200, end_dock: E2}
+  - walk_to_bike:
+  - ride:
+    expect: {arrived_at: E2, reroutes: []}

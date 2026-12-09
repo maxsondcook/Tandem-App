@@ -1,0 +1,17 @@
+name: Rider picks the drop-off dock
+covers: [D1, D5]
+story: >
+  The rider prefers Work Far over the suggested dock. The bike and walk legs to it load. Asking for a
+  dock that doesn't exist is a clean 404. Mid-ride, Work Corner is just as sure (100%) and faster, so
+  the app moves them there: a pick trades time for certainty, and an equally sure dock gives up
+  nothing (user, 2026-12-05). A faster dock that is LESS sure never moves them (tests/test_live.py).
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 200, end_dock: E1, other_end_docks: [E2, E3]}
+  - pick_end: NOPE
+    expect: {status: 404}
+  - pick_end: E3
+    expect: {status: 200, end_dock: E3, legs: [BICYCLE, WALK]}
+  - walk_to_bike:
+  - ride:
+    expect: {reroutes: [E1], reasons: {contains: faster}, arrived_at: E1}

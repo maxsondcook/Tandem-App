@@ -5,3 +5,6 @@ __pycache__/
 .DS_Store
 node_modules/
 frontend/dist/
+.hypothesis/
+tests/e2e/test-results/
+tests/e2e/playwright-report/

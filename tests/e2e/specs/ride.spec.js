@@ -194,3 +194,45 @@ test("end mid-ride, then plan a new trip [J1 J2 D9 I2]", async ({ page }) => {
   await page.click("#go");
   await expect(page.locator("#steps")).toContainText("Midway Gym");
 });
+
+// Check-ins go to /api/checkin; the screen-test server has no database, so the test catches them here.
+async function catchCheckins(page) {
+  const sent = [];
+  await page.route("**/api/checkin", async (route) => {
+    sent.push(route.request().postDataJSON());
+    await route.fulfill({ json: { saved: true } });
+  });
+  return sent;
+}
+
+test("simulated ride: the dock taps are saved as check-ins, marked simulated [F5 H4]", async ({ page }) => {
+  const sent = await catchCheckins(page);
+  await page.goto("/");
+  await planTrip(page);
+  await startNav(page);
+  await runUntil(page, atDock(page, "Got a bike"));
+  await atDock(page, "Got a bike").click();
+  await runUntil(page, atDock(page, "Dock is full"));
+  await atDock(page, "Dock is full").click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[0]).toMatchObject({ kind: "pick", outcome: "yes", station_id: "S1", shown_pct: 100, simulated: true });
+  expect(sent[1]).toMatchObject({ kind: "drop", outcome: "no", station_id: "E1", shown_pct: 100, simulated: true });
+  expect(sent[0]).not.toHaveProperty("lat");                       // nothing about where the rider is
+});
+
+test("real ride: at the drop-off dock, one tap says whether there was room [H4]", async ({ page, context }) => {
+  const sent = await catchCheckins(page);
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 40.7295, longitude: -73.995 });
+  await page.goto("/");
+  await planTrip(page);
+  await expect(page.locator("#checkin")).toHaveCount(0);
+  await context.setGeolocation({ latitude: 40.744, longitude: -73.995 });   // standing at Work Corner
+  const card = page.locator("#checkin");
+  await runUntil(page, card, { ms: 10_000 });
+  await expect(card).toContainText("Was there room at Work Corner?");
+  await card.getByRole("button", { name: "No" }).click();
+  await expect(card).toHaveCount(0);
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({ kind: "drop", outcome: "no", station_id: "E1", simulated: false });
+});

@@ -137,7 +137,7 @@ change (section K).
 | F2 | No bike when they get there | now |
 | F3 | Dock stopped renting / bikes broken | now |
 | F4 | Only an e-bike / only a classic | PRD (e-bike) |
-| F5 | "Was there a bike?" check-in | PRD |
+| F5 | "Was there a bike?" check-in (the "Got a bike" / "No bike" taps, saved with the % shown) | now |
 
 ### G. Riding
 
@@ -166,7 +166,7 @@ change (section K).
 | H1 | There's room: dock, last walk starts | now |
 | H2 | Dock is full → "Dock is full" → sent to a new dock | now |
 | H3 | "End ride" button at the dock | now |
-| H4 | "Was there room?" check-in | PRD |
+| H4 | "Was there room?" check-in (simulated: "End ride" / "Dock is full"; a real GPS ride: Yes / No / Skip at the dock) | now |
 
 ### I. Last walk and arriving
 

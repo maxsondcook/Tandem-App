@@ -120,30 +120,51 @@ class GoogleRouter:
         """Street-following line + turn-by-turn steps for one leg (straight line if Google fails)."""
         if not budget.spend("routes"):
             return self.fallback.leg(a, b, mode)
+        routes = self._compute(a, b, mode)
+        return {k: routes[0][k] for k in ("path", "steps")} if routes else self.fallback.leg(a, b, mode)
+
+    def bike_routes(self, a: Point, b: Point, via: Point | None = None) -> list[dict] | None:
+        """Bike routes from a to b for route options (app/route_options.py): up to 3 alternatives, or
+        one route through `via`. Each is {path, steps, minutes}. None when over budget or Google fails."""
+        if not budget.spend("routes"):
+            return None
+        return self._compute(a, b, "BICYCLE", alternatives=via is None, via=via) or None
+
+    def _compute(self, a: Point, b: Point, mode: str, alternatives: bool = False,
+                 via: Point | None = None) -> list[dict]:
         ll = lambda p: {"location": {"latLng": {"latitude": p[0], "longitude": p[1]}}}
         body = {"origin": ll(a), "destination": ll(b), "travelMode": mode}
+        if alternatives:
+            body["computeAlternativeRoutes"] = True
+        if via is not None:
+            body["intermediates"] = [ll(via)]   # a stop-over; Google's pass-through "via" is drive-only
         req = urllib.request.Request(
             DIRECTIONS_URL, data=json.dumps(body).encode(), method="POST",
             headers={"Content-Type": "application/json", "X-Goog-Api-Key": self.api_key,
-                     "X-Goog-FieldMask": "routes.polyline.encodedPolyline,routes.legs.steps.distanceMeters,"
-                                         "routes.legs.steps.navigationInstruction"})
+                     "X-Goog-FieldMask": "routes.duration,routes.polyline.encodedPolyline,"
+                                         "routes.legs.steps.distanceMeters,routes.legs.steps.navigationInstruction"})
         try:
             with urllib.request.urlopen(req, timeout=10) as res:
                 routes = json.load(res).get("routes") or []
         except Exception as exc:
             log.warning("Google route failed, drawing a straight line: %s", exc)
-            return self.fallback.leg(a, b, mode)
-        if not routes:
-            return self.fallback.leg(a, b, mode)
-        steps = []
-        for leg in routes[0].get("legs", []):
-            for st in leg.get("steps", []):
-                nav = st.get("navigationInstruction") or {}
-                if nav.get("instructions"):
-                    steps.append({"text": nav["instructions"].split("\n")[0],
-                                  "maneuver": nav.get("maneuver", ""),
-                                  "meters": st.get("distanceMeters", 0)})
-        return {"path": decode_polyline(routes[0]["polyline"]["encodedPolyline"]), "steps": steps}
+            return []
+        out = []
+        for route in routes:
+            if "polyline" not in route:
+                continue
+            steps = []
+            for leg in route.get("legs", []):
+                for st in leg.get("steps", []):
+                    nav = st.get("navigationInstruction") or {}
+                    if nav.get("instructions"):
+                        steps.append({"text": nav["instructions"].split("\n")[0],
+                                      "maneuver": nav.get("maneuver", ""),
+                                      "meters": st.get("distanceMeters", 0)})
+            minutes = float(route["duration"].rstrip("s")) / 60 if route.get("duration") else None
+            out.append({"path": decode_polyline(route["polyline"]["encodedPolyline"]), "steps": steps,
+                        "minutes": minutes})
+        return out
 
 
 _nominatim_lock = threading.Lock()

@@ -460,7 +460,9 @@ def test_plan_offers_a_sure_dock_when_every_nearby_one_is_very_low():
     p = plan_trip(wide_feed(**ALL), StraightLineRouter(), ORIGIN, DEST, NOW,
                   chance_fn=fixed(E1=0.1, E2=0.2, E3=0.0))
     assert p["sure_end_dock"]["station_id"] == "E4" and p["sure_end_dock"]["chance_open"] == 100
-    assert p["end_dock"]["station_id"] != "E4"          # the plan's own pick still follows expected time
+    # The plan's own pick ("Suggested" on the page) still follows expected time, even at 5%; the surer
+    # dock is the rider's choice to take (user, 2026-12-05: decided, not an accident).
+    assert p["end_dock"]["station_id"] != "E4"
 
 
 def test_plan_offers_no_sure_dock_when_a_nearby_one_is_25_or_more():

@@ -12,11 +12,21 @@ tested_by:
   B7: tests/test_edges.py::test_citi_bike_down_keeps_the_last_good_snapshot
   B9: tests/test_live.py::test_without_bike_model_files_a_bike_now_counts_as_sure
   B11: tests/test_app.py::test_health_fails_without_database
+  B13: tests/test_route_options.py::test_b13_straight_lines_are_marked_not_checked
   C12: tests/test_live.py::test_plan_offers_just_walk_for_a_short_trip
+  C21: tests/test_route_options.py::test_c21_fastest_route_over_cobblestone_is_swapped_for_a_clean_one
+  C22: tests/test_route_options.py::test_c22_cobblestone_next_to_a_dock_is_allowed_with_a_walk_your_bike_note
+  C23: tests/test_route_options.py::test_c23_no_clean_route_uses_the_least_bad_one_and_says_so
+  C24: tests/test_route_options.py::test_c24_safer_roads_picks_the_protected_lane_and_says_why
+  C25: tests/test_route_options.py::test_c25_a_safer_route_too_much_longer_falls_back_to_fastest
+  C26: tests/test_route_options.py::test_c26_a_closed_block_is_never_chosen_in_either_mode
+  C27: tests/test_route_options.py::test_c27_with_the_setting_off_the_fastest_route_is_used_as_before
+  C28: tests/test_route_options.py::test_c28_route_options_are_checked
   C15: tests/test_live.py::test_just_walk
   E3: tests/test_ride_gaps.py::test_walking_check_switches_at_once_on_zero_bikes
   G3: tests/test_live.py::test_reroute_when_a_faster_dock_becomes_as_sure
   G6: tests/test_live.py::test_reroute_when_a_faster_dock_becomes_as_sure
+  G14: tests/test_route_options.py::test_g14_a_mid_ride_reroute_keeps_the_options
   K5: tests/test_edges.py::test_google_budget_starts_over_at_midnight_pacific
   K9: tests/rides/test_rules.py::test_every_plan_follows_the_rules
 

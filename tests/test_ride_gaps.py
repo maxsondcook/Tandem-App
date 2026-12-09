@@ -331,33 +331,116 @@ def test_walking_check_asks_google_once_for_the_new_plan():
     assert g.calls == one_plan.calls                   # exactly one plan's worth, not two per check
 
 
-# ---- "Dock is full" when every nearby dock is under 50% (found in the browser, 2026-12-05) -------
+# ---- Walking check: Google confirms a time-only switch, and the rider's drop-off is kept (#3) ----
+# (user, 2026-12-05: the plan used Google and the check the straight-line estimate, so a "same %, 0.5 min
+# faster" dock could flip the rider seconds after the plan; and a drop-off picked by hand was lost.)
+
+
+class SlowToS2(StraightLineRouter):
+    """Stands in for Google when it disagrees with the free estimate: every leg touching S2 is 3 min longer."""
+    name = "google-ish"
+
+    def __init__(self, s2):
+        self.s2, self.calls = s2, 0
+
+    def minutes(self, origins, destinations, mode):
+        self.calls += 1
+        out = super().minutes(origins, destinations, mode)
+        return [[m + (3.0 if self.s2 in (o, d) else 0.0) for d, m in zip(destinations, row)]
+                for o, row in zip(origins, out)]
+
+    def leg(self, *a, **k):
+        self.calls += 1
+        return super().leg(*a, **k)
+
+
+def s2_point(f):
+    return (f.stations["S2"].lat, f.stations["S2"].lon)
+
+
+def test_plan_keeps_a_given_drop_off_dock():
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    free = plan_trip(f, LINE, ORIGIN, DEST, NOW, chance_fn=fixed(E1=0.1), bike_fn=fixed())
+    assert free["end_dock"]["station_id"] == "E2"
+    kept = plan_trip(f, LINE, ORIGIN, DEST, NOW, chance_fn=fixed(E1=0.1), bike_fn=fixed(), end_id="E1")
+    assert kept["end_dock"]["station_id"] == "E1"
+
+
+def test_walking_check_keeps_the_riders_drop_off_when_it_switches():
+    f = make_feed(S1=(0, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    r = recheck_start(f, LINE, SOUTH, "S1", DEST, now=NOW, chance_fn=fixed(E1=0.1), bike_fn=fixed(),
+                      end_id="E1")
+    assert r["reroute"] is True and r["plan"]["start_dock"]["station_id"] == "S2"
+    assert r["plan"]["end_dock"]["station_id"] == "E1"
+
+
+def test_walking_check_does_not_switch_when_google_disagrees():
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    assert walk_check(f, MIDWAY)["reroute"] is True           # the free estimate alone would switch
+    g = SlowToS2(s2_point(f))
+    r = recheck_start(f, g, MIDWAY, "S1", DEST, now=NOW, chance_fn=fixed(), bike_fn=fixed())
+    assert r["reroute"] is False and r["station_id"] == "S1"
+
+
+def test_walking_check_waits_before_asking_google_again():
+    f = make_feed(S1=(3, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    g = SlowToS2(s2_point(f))
+    recheck_start(f, g, MIDWAY, "S1", DEST, now=NOW, chance_fn=fixed(), bike_fn=fixed())
+    asked = g.calls
+    assert asked > 0
+    r = recheck_start(f, g, MIDWAY, "S1", DEST, now=NOW + 30, chance_fn=fixed(), bike_fn=fixed())
+    assert r["reroute"] is False and g.calls == asked          # 30 s later: no new Google calls
+    recheck_start(f, g, MIDWAY, "S1", DEST, now=NOW + planner.DECLINE_COOLDOWN_S + 1,
+                  chance_fn=fixed(), bike_fn=fixed())
+    assert g.calls > asked                                     # after the cool-down: asks again
+
+
+def test_walking_check_still_switches_at_once_on_zero_bikes_without_asking_twice():
+    f = make_feed(S1=(0, 5), S2=(4, 5), E1=(5, 12), E2=(5, 12))
+    g = SlowToS2(s2_point(f))
+    r = recheck_start(f, g, SOUTH, "S1", DEST, now=NOW, chance_fn=fixed(), bike_fn=fixed())
+    assert r["reroute"] is True and r["plan"]["start_dock"]["station_id"] == "S2"
+
+
+def test_walking_check_endpoint_passes_the_drop_off(client, monkeypatch):
+    seen = {}
+
+    def fake(feed, router, pos, sid, dest, exclude=frozenset(), **kw):
+        seen.update(kw)
+        return {"reroute": False, "station_id": sid}
+    monkeypatch.setattr(main, "recheck_start", fake)
+    res = client.post("/api/reroute-start", json={
+        "position": pt(SOUTH), "station_id": "S1", "destination": pt(DEST), "walking": True, "end_id": "E1"})
+    assert res.status_code == 200 and seen.get("end_id") == "E1"
+
+
+# ---- "Dock is full": the next dock is the one that adds the least time, whatever its % ---------
+# (user, 2026-12-05: no 50% line; was "go to the nearest dock at 50% or more" before that)
 
 from tests.test_live import ALL, wide_feed  # noqa: E402
 
 
-def test_dock_full_goes_to_a_50_percent_dock_when_nearby_ones_are_low():
+def test_dock_full_picks_the_fastest_nearby_dock_even_when_it_is_low():
     f = wide_feed(**ALL)
     at_e1 = (f.stations["E1"].lat, f.stations["E1"].lon)
     r = check_reroute(f, LINE, at_e1, "E1", DEST, NOW, chance_fn=fixed(E2=0.3, E3=0.3), dock_full=True)
-    assert r["reroute"] is True and r["new_end_dock"]["station_id"] == "E4"
-    assert r["reason"].startswith("End Closest is full. The best dock nearby shows 30%. End Farther: 100%, ")
-    assert "100%" in r["reason"]
+    assert r["reroute"] is True and r["new_end_dock"]["station_id"] == "E2"
+    assert r["reason"] == "End Closest is full."
 
 
-def test_dock_full_stays_nearby_when_a_nearby_dock_is_50_or_more():
+def test_dock_full_picks_the_fastest_nearby_dock_when_one_is_50_or_more():
     f = wide_feed(**ALL)
     at_e1 = (f.stations["E1"].lat, f.stations["E1"].lon)
     r = check_reroute(f, LINE, at_e1, "E1", DEST, NOW, chance_fn=fixed(E2=0.5, E3=0.3), dock_full=True)
     assert r["new_end_dock"]["station_id"] == "E2" and r["reason"] == "End Closest is full."
 
 
-def test_dock_full_keeps_the_best_nearby_when_there_is_no_sure_dock():
+def test_dock_full_never_goes_far_out_for_a_surer_dock():
     f = wide_feed(**ALL)
     at_e1 = (f.stations["E1"].lat, f.stations["E1"].lon)
     r = check_reroute(f, LINE, at_e1, "E1", DEST, NOW, dock_full=True,
-                      chance_fn=fixed(E2=0.3, E3=0.2, E4=0.1, F1=0.1))
-    assert r["new_end_dock"]["station_id"] == "E2" and r["reason"] == "End Closest is full."
+                      chance_fn=fixed(E2=0.05, E3=0.05, E4=1.0))
+    assert r["new_end_dock"]["station_id"] != "E4"
 
 
 def test_fee_minutes_match_the_bike_step_on_the_page():

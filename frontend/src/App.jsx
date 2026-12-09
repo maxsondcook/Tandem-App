@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { drawRoute, moveTracker, removeTracker } from "./map.js";
-import { applyTranscript, recognitionConstructor, speechRecognitionSupported } from "./speech.js";
+import { applyTranscript, recognitionConstructor, speak, speechRecognitionSupported } from "./speech.js";
+import { createGuide, notePosition, routeRerouteLine, routeStartLine } from "./guidance.js";
 
 const clock = (minutesFromNow) =>
   new Date(Date.now() + minutesFromNow * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -29,6 +30,15 @@ async function post(url, body) {
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
+}
+
+function loadAudio() {
+  try {
+    const saved = localStorage.getItem("tandem-audio");
+    if (saved === "0") return false;
+    if (saved === "1") return true;
+  } catch { /* private mode or blocked storage */ }
+  return true;
 }
 
 const ARROWS = {
@@ -274,6 +284,9 @@ export default function App() {
   const [log, setLog] = useState([]);
   const [speed, setSpeed] = useState("30");
   const [link, setLink] = useState("#");
+  const [audioOn, setAudioOn] = useState(loadAudio);
+  const [lastLine, setLastLine] = useState("");
+  const [dockArrived, setDockArrived] = useState(false);
   const [speechOk, setSpeechOk] = useState(speechRecognitionSupported);
   const [listening, setListening] = useState(null);
   const [spoken, setSpoken] = useState({ origin: 0, destination: 0 });
@@ -288,7 +301,45 @@ export default function App() {
   const navEl = useRef(null);
   const recRef = useRef(null);
   const listeningRef = useRef(null);
+  const guideRef = useRef(null);
+  const audioRef = useRef(audioOn);
+  const wakeRef = useRef(null);
+  const wakeGen = useRef(0);
+  const gpsRef = useRef(() => {});
+  audioRef.current = audioOn;
   speedRef.current = speed;
+
+  function say(line) {
+    if (!line) return;
+    setLastLine(line);
+    if (!audioRef.current) return;
+    speak(line);
+  }
+
+  function armSpeech() {
+    speak("");
+  }
+
+  async function acquireWakeLock() {
+    const gen = wakeGen.current + 1;
+    wakeGen.current = gen;
+    try {
+      if (!navigator.wakeLock) return;
+      const lock = await navigator.wakeLock.request("screen");
+      if (wakeGen.current !== gen) {
+        try { await lock.release(); } catch { /* already released */ }
+        return;
+      }
+      wakeRef.current = lock;
+    } catch { /* unsupported or the page is in the background */ }
+  }
+
+  async function releaseWakeLock() {
+    wakeGen.current += 1;
+    const lock = wakeRef.current;
+    wakeRef.current = null;
+    try { await lock?.release(); } catch { /* already released */ }
+  }
 
   function writeSpoken(field, text) {
     const clipped = text.slice(0, 200);
@@ -391,6 +442,27 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plan]);
 
+  useEffect(() => {
+    if (!audioOn || !plan || dockArrived) {
+      releaseWakeLock();
+      return undefined;
+    }
+    acquireWakeLock();
+    return () => { releaseWakeLock(); };
+    // The lock follows the route, not the identity of the helper functions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [audioOn, plan, dockArrived]);
+
+  useEffect(() => {
+    if (!plan || navigating || !navigator.geolocation?.watchPosition) return undefined;
+    const watch = navigator.geolocation.watchPosition(
+      (pos) => gpsRef.current(pos),
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
+    );
+    return () => navigator.geolocation.clearWatch(watch);
+  }, [plan, navigating]);
+
   function locate() {
     setOrigin("Finding you…");
     setLocated(false);
@@ -414,7 +486,11 @@ export default function App() {
     removeTracker();
     setNavigating(false);
     setArrived(false);
+    setDockArrived(false);
     setBanner(null);
+    if (trip.current?.plan?.route?.[1]) {
+      guideRef.current = createGuide(trip.current.plan.route[1], trip.current.end);
+    }
     if (trip.current) {
       drawRoute(
         mapEl.current,
@@ -426,6 +502,7 @@ export default function App() {
 
   async function onSubmit(event) {
     event.preventDefault();
+    armSpeech();
     stopNav();
     setError("");
     const start = here.current || originPicked.current || (origin.trim() && { address: origin.trim() });
@@ -444,6 +521,8 @@ export default function App() {
         end: p.end_dock,
         destination: { lat: p.destination.lat, lon: p.destination.lon },
       };
+      guideRef.current = createGuide(p.route?.[1], p.end_dock);
+      setDockArrived(false);
       setPlan(p);
     } catch (err) {
       setPlan(null);
@@ -489,6 +568,7 @@ export default function App() {
 
   function applyReroute(r) {
     const n = nav.current;
+    const prev = trip.current?.end?.station_id;
     const dock = r.new_end_dock;
     trip.current.end = dock;
     const doneLegs = n.legs.slice(0, n.i).map((l) => ({ ...l, done: true }));
@@ -510,10 +590,16 @@ export default function App() {
     logLine(`Rerouted: ${r.reason} Now heading to ${dock.name}.`, "reroute");
     redrawNav();
     setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, dock));
+    if (dock && dock.station_id !== prev) {
+      guideRef.current = createGuide(r.route?.[0], dock);
+      setDockArrived(false);
+      say(routeRerouteLine(guideRef.current));
+    }
   }
 
   async function checkDock() {
     const n = nav.current;
+    if (!n?.pos) return;
     n.checking = true;
     n.lastCheck = performance.now();
     const pretend = n.pretendFull;
@@ -546,6 +632,10 @@ export default function App() {
     n.d += (leg.total / leg.seconds) * dt * spd;
 
     if (n.d >= leg.total) {
+      if (leg.mode === "BICYCLE") {
+        const endPos = pointAt(leg, leg.total).pos;
+        applyGuide(notePosition(guideRef.current, endPos[0], endPos[1], { trusted: true }), endPos);
+      }
       logLine(`${leg.endLabel}.`);
       if (n.i === n.legs.length - 1) {
         finishNav(leg);
@@ -586,13 +676,17 @@ export default function App() {
     });
 
     if (leg.mode === "BICYCLE" && !n.checking && (now - n.lastCheck > 15000 || n.pretendFull)) checkDock();
+    if (leg.mode === "BICYCLE") {
+      const ev = notePosition(guideRef.current, pos[0], pos[1], { trusted: true });
+      applyGuide(ev, pos);
+    }
   }
 
-  function startNav() {
+  function createNav() {
     const t = trip.current;
-    if (!t) return;
+    if (!t?.plan?.route || t.plan.route.length < 3) return null;
     const p = t.plan;
-    nav.current = {
+    return {
       legs: [
         prepLeg(p.route[0], `Pick up a bike at ${p.start_dock.name}`),
         prepLeg(p.route[1], `Dock your bike at ${p.end_dock.name}`),
@@ -607,14 +701,78 @@ export default function App() {
       rerouteUntil: 0,
       origin: p.origin,
     };
+  }
+
+  function ensureNav() {
+    if (!nav.current) nav.current = createNav();
+  }
+
+  function applyGuide(ev, pos) {
+    if (!ev?.heard) return;
+    const guide = guideRef.current;
+    if (ev.say && (ev.offRoute || ev.arrived || guide?.started)) say(ev.say);
+    else if (guide && !guide.started && ev.near) say(routeStartLine(guide));
+    if (ev.arrived) setDockArrived(true);
+    if (!ev.offRoute || !pos) return;
+    ensureNav();
+    const n = nav.current;
+    if (n && !n.checking) {
+      n.pos = pos;
+      checkDock();
+    }
+  }
+
+  function startNav() {
+    armSpeech();
+    if (!trip.current) return;
+    if (nav.current?.timer) return;
+    if (!nav.current) nav.current = createNav();
+    if (!nav.current) return;
+    if (!guideRef.current || guideRef.current.arrived) {
+      guideRef.current = createGuide(trip.current.plan.route[1], trip.current.end);
+    }
     setLog([]);
     setNavigating(true);
     setArrived(false);
+    setDockArrived(false);
     logLine("Navigation started.");
+    say(routeStartLine(guideRef.current));
     nav.current.timer = setInterval(navTick, 100);
     navTick();
     navEl.current?.scrollIntoView({ behavior: "smooth" });
   }
+
+  function toggleAudio() {
+    armSpeech();
+    const next = !audioRef.current;
+    audioRef.current = next;
+    setAudioOn(next);
+    try { localStorage.setItem("tandem-audio", next ? "1" : "0"); } catch { /* ignore */ }
+    if (!next) {
+      try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+      return;
+    }
+    if (guideRef.current && !guideRef.current.started) say(routeStartLine(guideRef.current));
+    else if (lastLine) speak(lastLine);
+  }
+
+  function repeatLast() {
+    armSpeech();
+    if (lastLine) speak(lastLine);
+  }
+
+  function simulateRide() {
+    startNav();
+  }
+
+  gpsRef.current = (pos) => {
+    if (nav.current?.timer) return;
+    const ev = notePosition(guideRef.current, pos.coords.latitude, pos.coords.longitude, {
+      accuracy: pos.coords.accuracy,
+      trusted: false,
+    });
+    applyGuide(ev, [pos.coords.latitude, pos.coords.longitude]);
+  };
 
   const end = trip.current?.end || plan?.end_dock;
   const destName = plan?.destination.label || "your destination";
@@ -625,6 +783,18 @@ export default function App() {
       <h1>Tandem</h1>
       <section id="live-planner">
         <h2>Where to?</h2>
+        <div className="row" id="audio-controls">
+          <button
+            type="button"
+            id="audio-toggle"
+            className={audioOn ? "primary" : ""}
+            aria-pressed={audioOn}
+            onClick={toggleAudio}
+          >
+            {audioOn ? "Audio directions on" : "Audio directions off"}
+          </button>
+          <button type="button" id="repeat-instruction" onClick={repeatLast}>Repeat last instruction</button>
+        </div>
         <form id="plan" onSubmit={onSubmit}>
           <label htmlFor="o-addr">
             Starting from
@@ -729,6 +899,11 @@ export default function App() {
               <button type="button" id="start-nav" className="primary" hidden={navigating} onClick={startNav}>
                 Start navigation (simulated)
               </button>
+              {import.meta.env.DEV ? (
+                <button type="button" id="simulate-ride" hidden={navigating} onClick={simulateRide}>
+                  Simulate ride
+                </button>
+              ) : null}
               <label className="row speed">
                 Speed
                 <select id="speed" value={speed} onChange={(e) => setSpeed(e.target.value)}>

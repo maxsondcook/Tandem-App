@@ -179,7 +179,8 @@ def _rate_starts(feed, starts, walk: list[float], ends, now, bike_fn) -> _Starts
 def _dock_json(s: Station, feed: LiveFeed, **extra) -> dict:
     st = feed.status[s.station_id]
     return {"station_id": s.station_id, "name": s.name, "lat": s.lat, "lon": s.lon,
-            "bikes": st.bikes, "ebikes": st.ebikes, "docks": st.docks, "capacity": s.capacity, **extra}
+            "bikes": st.bikes, "ebikes": st.ebikes, "docks": st.docks, "capacity": s.capacity,
+            "docks_disabled": st.docks_disabled, "bikes_disabled": st.bikes_disabled, **extra}
 
 
 def ride_fee(bike_minutes: float) -> dict | None:

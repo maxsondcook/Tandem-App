@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, CloudSun, CornerDownRight, ExternalLink,
   Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, Plus, RefreshCw,
-  Repeat2, SlidersHorizontal, SquareParking, Trash2, TrendingDown, TriangleAlert, Umbrella, Volume2, VolumeX, X,
+  Repeat2, SlidersHorizontal, SquareParking, Trash2, TrendingDown, TriangleAlert, Umbrella, Volume2, VolumeX, Wrench, X,
 } from "lucide-react";
 import { drawRoute, mapAvailable, mapReady, moveTracker, refreshMapTheme, removeTracker } from "./map.js";
 import { listenForThemeShortcut } from "./theme.js";
@@ -495,6 +495,26 @@ function AreaNote({ trend, id }) {
   );
 }
 
+// Broken equipment from the live feed. Citi Bike already leaves it out of the counts we show, so this only
+// warns. Drop-off: any dock out of service (about 1 dock in 12 has one). Pick-up: only when broken bikes
+// outnumber working ones; nearly every dock has a broken bike or two, and saying so everywhere is noise.
+function ServiceNote({ dock, kind, id }) {
+  if (!dock) return null;
+  let text = null;
+  if (kind === "drop" && dock.docks_disabled > 0) {
+    text = `${dock.docks_disabled} ${dock.docks_disabled === 1 ? "dock" : "docks"} out of service here`;
+  } else if (kind === "pick" && dock.bikes_disabled >= 3 && dock.bikes_disabled >= dock.bikes) {
+    text = `More broken bikes than working ones here (${dock.bikes_disabled} broken)`;
+  }
+  if (!text) return null;
+  return (
+    <span className="area-note" id={id}>
+      <Wrench size={14} aria-hidden="true" />
+      {text}
+    </span>
+  );
+}
+
 // "Why this dock?": when the suggested drop-off isn't the one nearest the destination, say what it trades,
 // in minutes and %, e.g. "1 min longer than University Pl, but 100% vs 70% chance of room."
 function whyThisDock(docks, suggestedId) {
@@ -521,6 +541,7 @@ function StartChance({ dock }) {
         chance a bike is still there when you arrive · expect {dock.bikes_range[0]}–{dock.bikes_range[1]} bikes
         {dock.backup ? <> · Backup: {dock.backup.name}</> : null}
         <AreaNote trend={dock.area_trend} id="start-area" />
+        <ServiceNote dock={dock} kind="pick" id="start-service" />
       </span>
     </div>
   );
@@ -601,6 +622,7 @@ function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPi
         );
       })}
       <AreaNote trend={chosenTrend} id="end-area" />
+      <ServiceNote dock={docks.find((d) => d.station_id === chosenId)} kind="drop" id="end-service" />
       {why ? (
         <p id="why-dock">
           <Info size={15} aria-hidden="true" />

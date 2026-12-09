@@ -16,6 +16,7 @@ import threading
 from pathlib import Path
 
 os.environ["LIVE_FEED"] = "0"
+os.environ["WEATHER"] = "0"              # screen tests keep today's plan, with no weather note
 os.environ.pop("GOOGLE_MAPS_API_KEY", None)
 os.environ.pop("GOOGLE_MAPS_BROWSER_KEY", None)
 ROOT = Path(__file__).resolve().parents[2]

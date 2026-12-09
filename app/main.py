@@ -18,6 +18,7 @@ from app import budget, db
 from app.live import feed
 from app.planner import check_reroute, end_route, plan_trip, recheck_start, reroute_start, walk_route
 from app.routing import geocode, geocode_place_id, get_router, google_key, meters_between, suggest
+from app.weather import attach_weather
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST_DIR = ROOT / "frontend" / "dist"
@@ -267,7 +268,10 @@ def place_details():
 
 @app.post("/api/plan")
 def plan():
-    """origin / destination as {address} or {lat, lon} -> start dock, end dock and route."""
+    """origin / destination as {address} or {lat, lon} -> start dock, end dock and route.
+
+    A live forecast may add one weather note and prefer Just walk. If that request fails
+    or is slow, the plan is unchanged: no weather note and no error."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
     if (busy := _feed_ready()):
@@ -285,6 +289,7 @@ def plan():
     result = plan_trip(feed, get_router(), origin, destination)
     if "error" in result:
         return jsonify(result), 404
+    attach_weather(result, origin, destination)
     result["origin"] = {"lat": origin[0], "lon": origin[1], "label": origin_label}
     result["destination"] = {"lat": destination[0], "lon": destination[1], "label": dest_label}
     return jsonify(result)

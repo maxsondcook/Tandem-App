@@ -30,6 +30,33 @@ const GLYPH = {
 };
 const ARROW = '<svg class="trk-arrow" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 19 21 12 17 5 21z"/></svg>';
 
+// Google Maps gets the same pins as Leaflet: an SVG drawn with the page's colors (not stock symbols).
+function googlePin(kind, c) {
+  const g = window.google.maps;
+  const s = kind === "start" ? 18 : 30;
+  const glyph = (inner) => `<g transform="translate(7.5 7.5) scale(0.625)" fill="none" stroke="${c.ring}" stroke-width="2.6"
+    stroke-linecap="round" stroke-linejoin="round">${inner}</g>`;
+  let body;
+  if (kind === "start") {
+    body = `<circle cx="9" cy="9" r="6.25" fill="${c.ring}" stroke="${c.start}" stroke-width="4.5"/>`;
+  } else if (kind === "drop") {
+    body = `<rect x="1.25" y="1.25" width="27.5" height="27.5" rx="9" fill="${c.drop}" stroke="${c.ring}" stroke-width="2.5"/>
+      <text x="15" y="19.6" text-anchor="middle" font-family="Arial, sans-serif" font-size="13" font-weight="700"
+      fill="${c.ring}">P</text>`;
+  } else {
+    const inner = kind === "pick"
+      ? '<circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/>'
+      : '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/>';
+    body = `<circle cx="15" cy="15" r="13.75" fill="${c[kind] || c.drop}" stroke="${c.ring}" stroke-width="2.5"/>${glyph(inner)}`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 ${s} ${s}">${body}</svg>`;
+  return {
+    url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
+    scaledSize: new g.Size(s, s),
+    anchor: new g.Point(s / 2, s / 2),
+  };
+}
+
 function loadScript(src) {
   return new Promise((resolve, reject) => {
     const s = document.createElement("script");
@@ -39,6 +66,8 @@ function loadScript(src) {
     document.head.append(s);
   });
 }
+
+export const mapAvailable = () => mapKind !== null;
 
 export function mapReady() {
   if (!ready) {
@@ -149,22 +178,7 @@ export async function drawRoute(el, dots, legs, { fit = true } = {}) {
     for (const [p, kind, title] of dots) {
       const position = { lat: p.lat, lng: p.lon };
       bounds.extend(position);
-      const start = kind === "start";
-      drawn.push(new g.Marker({
-        position,
-        map,
-        title,
-        zIndex: 10,
-        icon: {
-          path: g.SymbolPath.CIRCLE,
-          scale: start ? 6 : 10,
-          fillColor: start ? c.ring : c[kind] || c.drop,
-          fillOpacity: 1,
-          strokeColor: start ? c.start : c.ring,
-          strokeWeight: start ? 4 : 3,
-        },
-        label: kind === "drop" ? { text: "P", color: "#ffffff", fontSize: "11px", fontWeight: "700" } : undefined,
-      }));
+      drawn.push(new g.Marker({ position, map, title, zIndex: 10, icon: googlePin(kind, c) }));
     }
     if (fit) map.fitBounds(bounds, 48);
   } else if (mapKind === "leaflet") {

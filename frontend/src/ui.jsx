@@ -135,6 +135,7 @@ function IntroArt() {
         </>)}
         {upright(480, 144, <>
           <rect x="-13" y="-13" width="26" height="26" rx="8" fill="var(--map-drop)" stroke="var(--surface)" strokeWidth="3" />
+          <text x="0" y="4.5" textAnchor="middle" fontSize="12.5" fontWeight="700" fill="var(--map-ring)" style={{ fontFamily: "var(--font-sans)" }}>P</text>
           {chip("Room to dock · 90%", "var(--good)")}
         </>)}
         {upright(528, 108, <circle r="9" fill="var(--map-dest)" stroke="var(--surface)" strokeWidth="3" />)}
@@ -171,6 +172,40 @@ export function Intro() {
             <span><strong>Eyes on the street</strong><span>Spoken turn-by-turn directions, so your phone stays in your pocket.</span></span>
           </li>
         </ul>
+      </div>
+    </div>
+  );
+}
+
+// Placeholder for the first plan while it loads: the same cards in the same places, so nothing jumps.
+export function PlanSkeleton() {
+  const widths = ["64%", "56%", "48%"];
+  return (
+    <div className="plan-skeleton" role="status" aria-label="Finding your route">
+      <div className="card summary">
+        <span className="sk sk-line" style={{ width: 96 }} />
+        <div className="eta-row">
+          <span className="sk sk-time" />
+          <span className="sk sk-total" />
+        </div>
+        <div className="journey">
+          <span className="sk sk-seg" style={{ flexGrow: 1 }} />
+          <span className="sk sk-seg" style={{ flexGrow: 5 }} />
+          <span className="sk sk-seg" style={{ flexGrow: 1 }} />
+        </div>
+      </div>
+      <div className="sk sk-map" />
+      <div className="card itinerary">
+        <span className="sk sk-line sk-title" />
+        {widths.map((w) => (
+          <div className="sk-step" key={w}>
+            <span className="sk sk-node" />
+            <span className="sk-lines">
+              <span className="sk sk-line" style={{ width: w }} />
+              <span className="sk sk-line sk-thin" style={{ width: "34%" }} />
+            </span>
+          </div>
+        ))}
       </div>
     </div>
   );

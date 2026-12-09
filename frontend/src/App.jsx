@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, CloudSun, CornerDownRight, ExternalLink,
-  Flag, Footprints, Info, LoaderCircle, LocateFixed, Lock, MapPin, Mic, Navigation2, Repeat2, SlidersHorizontal,
+  Flag, Footprints, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, Repeat2, SlidersHorizontal,
   SquareParking, TriangleAlert, Umbrella, Volume2, VolumeX, X,
 } from "lucide-react";
-import { drawRoute, mapReady, moveTracker, removeTracker } from "./map.js";
-import { BrandMark, ChanceRing, humanAge, Intro, JourneyBar, ManeuverIcon, Time } from "./ui.jsx";
+import { drawRoute, mapAvailable, mapReady, moveTracker, removeTracker } from "./map.js";
+import { BrandMark, ChanceRing, humanAge, Intro, JourneyBar, ManeuverIcon, PlanSkeleton, Time } from "./ui.jsx";
 import { applyTranscript, recognitionConstructor, speak, speechRecognitionSupported } from "./speech.js";
 import { createGuide, notePosition, routeRerouteLine, routeStartLine } from "./guidance.js";
 
@@ -156,6 +156,7 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
   const [note, setNote] = useState(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const [pending, setPending] = useState(false);   // a lookup is due or in flight: show skeleton rows
   const session = useRef(null);
   const seq = useRef(0);
   const timer = useRef(null);
@@ -164,6 +165,7 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
   function close() {
     setOpen(false);
     setActive(-1);
+    setPending(false);
   }
 
   async function fillZip(it, shown) {
@@ -195,6 +197,7 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
       const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}&session=${session.current}`);
       const data = await res.json();
       if (mine !== seq.current) return;
+      setPending(false);
       if (!fromSpeech && document.activeElement !== inputRef.current) return;
       if (!res.ok) {
         setItems([]);
@@ -208,6 +211,7 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
       setActive(-1);
     } catch {
       if (mine === seq.current) {
+        setPending(false);
         setItems([]);
         setNote("Suggestions unavailable right now");
         setOpen(true);
@@ -226,6 +230,7 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
       close();
       return;
     }
+    setPending(true);
     timer.current = setTimeout(() => lookup(q), 250);
   }
 
@@ -240,6 +245,7 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
       close();
       return undefined;
     }
+    setPending(true);
     timer.current = setTimeout(() => lookup(q, true), 250);
     return () => clearTimeout(timer.current);
     // spoken bumps once per recognition result; value is the transcript from that render.
@@ -247,6 +253,10 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
   }, [spoken]);
 
   function onKeyDown(e) {
+    if (e.key === "Escape") {
+      close();
+      return;
+    }
     if (!open || !items.length) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -257,10 +267,11 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
     } else if (e.key === "Enter" && active >= 0) {
       e.preventDefault();
       pick(active, items);
-    } else if (e.key === "Escape") close();
+    }
   }
 
-  const shown = open && (items.length || note);
+  const skeleton = pending && !items.length && !note;
+  const shown = (open && (items.length || note)) || skeleton;
 
   return (
     <span className="ac">
@@ -301,6 +312,15 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
           </li>
         ))}
         {note ? <li className="note">{note}</li> : null}
+        {skeleton
+          ? [72, 58, 66].map((w) => (
+            <li key={w} className="ac-sk" aria-hidden="true">
+              <span className="sk sk-icon" />
+              <span className="sk sk-line" style={{ width: `${w}%` }} />
+              <span className="sk sk-line sk-thin" style={{ width: `${w - 24}%` }} />
+            </li>
+          ))
+          : null}
       </ul>
     </span>
   );
@@ -463,7 +483,7 @@ function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPi
               </span>
               <span className="dock-sub">
                 {loadingId === d.station_id
-                  ? "Loading route…"
+                  ? <><span className="sk sk-line" style={{ width: "72%" }} /><span className="sr-only">Loading route…</span></>
                   : `Arrive ${clock(walkToStart + d.bike_minutes + d.walk_minutes)} · ${mins(d.walk_minutes)} walk · ${d.docks_range[0]}–${d.docks_range[1]} open`}
               </span>
             </span>
@@ -554,6 +574,7 @@ export default function App() {
   const [loadingDock, setLoadingDock] = useState(null);
   const [walking, setWalking] = useState(false);       // showing the "just walk" route
   const [loadingWalk, setLoadingWalk] = useState(false);
+  const [mapStatus, setMapStatus] = useState("loading");
   const [routeOptions, setRouteOptions] = useState(loadOptions);
 
   const here = useRef(null);
@@ -747,6 +768,7 @@ export default function App() {
       resumeRef.current = null;
       mapReady().then(() => { if (trip.current) startNav(saved); });
     }
+    if (plan) mapReady().then(() => setMapStatus(mapAvailable() ? "ready" : "off"));
     if (plan && revealPlan.current) {
       revealPlan.current = false;
       if (window.matchMedia?.("(max-width: 959px)").matches) {
@@ -854,12 +876,17 @@ export default function App() {
 
   async function onSubmit(event) {
     event?.preventDefault();   // no event when a changed route option re-plans the trip
+    if (event) document.activeElement?.blur?.();   // closes any open suggestion list (and a phone keyboard)
     armSpeech();
     stopNav();
     setError("");
     const start = here.current || originPicked.current || (origin.trim() && { address: origin.trim() });
     if (!start) {
       setError("Enter where you're starting from, or use your location.");
+      return;
+    }
+    if (!destPicked.current && !destination.trim()) {
+      setError("Enter where you're going.");
       return;
     }
     setBusy(true);
@@ -1382,7 +1409,7 @@ export default function App() {
           Tandem
         </h1>
         <div className="topbar-actions">
-          <span id="live-status" data-state={liveStatus.state} title={liveStatus.text}>
+          <span id="live-status" data-state={liveStatus.state} data-tip={liveStatus.text} data-tip-pos="below">
             <span className="live-dot" aria-hidden="true" />
             <span aria-hidden="true">
               {liveStatus.word}
@@ -1395,7 +1422,8 @@ export default function App() {
             id="audio-toggle"
             aria-pressed={audioOn}
             aria-label="Spoken directions"
-            title={audioOn ? "Spoken directions are on" : "Spoken directions are off"}
+            data-tip={audioOn ? "Spoken directions are on" : "Spoken directions are off"}
+            data-tip-pos="below-end"
             onClick={toggleAudio}
           >
             <VoiceIcon size={16} aria-hidden="true" />
@@ -1409,7 +1437,7 @@ export default function App() {
           <div className="planner" hidden={navigating}>
             <h2 className="planner-title">Where to?</h2>
           </div>
-          <form id="plan" className="search" onSubmit={onSubmit} hidden={navigating}>
+          <form id="plan" className="search" onSubmit={onSubmit} hidden={navigating} noValidate>
             <div className="fields">
               <span className="rail" aria-hidden="true" />
               <div className="field field-origin">
@@ -1440,7 +1468,7 @@ export default function App() {
                       className={`icon-btn mic${listening === "origin" ? " listening" : ""}`}
                       aria-pressed={listening === "origin"}
                       aria-label={listening === "origin" ? "Stop listening" : "Say where you're starting from"}
-                      title={listening === "origin" ? "Listening… say “stop” when done" : "Speak your start"}
+                      data-tip={listening === "origin" ? "Listening… say “stop” when done" : "Speak your start"}
                       onClick={() => toggleListening("origin")}
                     >
                       <Mic size={18} aria-hidden="true" />
@@ -1451,7 +1479,7 @@ export default function App() {
                     id="o-locate"
                     className="icon-btn"
                     aria-label="Use my location"
-                    title="Use my location"
+                    data-tip="Use my location"
                     onClick={locate}
                   >
                     {locating
@@ -1460,7 +1488,7 @@ export default function App() {
                   </button>
                 </div>
               </div>
-              <button type="button" id="swap" aria-label="Swap start and destination" title="Swap" onClick={swapEnds}>
+              <button type="button" id="swap" aria-label="Swap start and destination" data-tip="Swap" onClick={swapEnds}>
                 <ArrowUpDown size={14} aria-hidden="true" />
               </button>
               <div className="field field-dest">
@@ -1485,7 +1513,7 @@ export default function App() {
                       className={`icon-btn mic${listening === "destination" ? " listening" : ""}`}
                       aria-pressed={listening === "destination"}
                       aria-label={listening === "destination" ? "Stop listening" : "Say where you're going"}
-                      title={listening === "destination" ? "Listening… say “stop” when done" : "Speak your destination"}
+                      data-tip={listening === "destination" ? "Listening… say “stop” when done" : "Speak your destination"}
                       onClick={() => toggleListening("destination")}
                     >
                       <Mic size={18} aria-hidden="true" />
@@ -1523,8 +1551,10 @@ export default function App() {
             <span className="callout-body">{error}</span>
           </div>
 
+          {busy && !plan ? <PlanSkeleton /> : null}
+
           {plan ? (
-            <div id="plan-result" ref={resultEl}>
+            <div id="plan-result" ref={resultEl} aria-busy={busy}>
               <div id="nav" ref={navEl} className={banner?.reroute ? "reroute" : ""} hidden={!navigating || !banner}>
                 <div id="nav-main">
                   <div id="nav-arrow" className={banner?.arrow === "arrive" || banner?.arrow === "warn" ? banner.arrow : undefined}>
@@ -1561,7 +1591,7 @@ export default function App() {
                       id="repeat-instruction"
                       className="nav-repeat"
                       aria-label="Repeat last instruction"
-                      title="Repeat last instruction"
+                      data-tip="Repeat last instruction"
                       disabled={!lastLine}
                       onClick={repeatLast}
                     >
@@ -1676,17 +1706,23 @@ export default function App() {
               ) : null}
 
               <div className="map-wrap">
-                <div className="map-slot">
+                <div className="map-slot" data-map={mapStatus}>
                   <div id="map" ref={mapEl} />
+                  {mapStatus === "off" ? (
+                    <div className="map-off">
+                      <MapPinOff size={20} aria-hidden="true" />
+                      <span>Map unavailable right now. Your route and directions still work.</span>
+                    </div>
+                  ) : null}
                   <div className="map-legend" aria-hidden="true">
-                    <span><i style={{ background: "var(--map-start)" }} />Start</span>
+                    <span><i className="lg lg-start" />Start</span>
                     {walking ? null : (
                       <>
-                        <span><i style={{ background: "var(--map-pick)" }} />Pick up</span>
-                        <span><i style={{ background: "var(--map-drop)", borderRadius: 3 }} />Drop off</span>
+                        <span><i className="lg lg-pick"><Bike size={9} strokeWidth={3} /></i>Pick up</span>
+                        <span><i className="lg lg-drop">P</i>Drop off</span>
                       </>
                     )}
-                    <span><i style={{ background: "var(--map-dest)" }} />Destination</span>
+                    <span><i className="lg lg-dest"><Flag size={9} strokeWidth={3} /></i>Destination</span>
                   </div>
                 </div>
                 <div className="map-foot">

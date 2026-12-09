@@ -46,9 +46,10 @@ change (section K).
 | A17 | Start or destination outside the Citi Bike area (no docks nearby) | gap |
 | A18 | Typing fast enough to hit the suggestion rate limit (90/min) | now |
 | A19 | Saved places: home/work, signed in or as a guest | PRD |
-| A20 | Plan for later ("leave at 5:30") | PRD |
+| A20 | Plan for later: leave now or in 10, 20 or 30 minutes; every % is for that start (docs/prd-saved-trips.md) | now |
 | A21 | "Docks near me" with no destination | PRD |
 | A22 | Route options (avoid cobblestone, Fastest / Safer roads) are saved on the phone and survive a reload | now |
+| A23 | Saved trips: save a start and destination under a name, plan it again in one tap; one saved from "Current location" asks for the location again | now |
 
 ### B. The state of the system when the rider presses Go
 

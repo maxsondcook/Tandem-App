@@ -51,7 +51,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Callable
 
-from app import model_v5
+from app import model_v5, nearby
 from app.live import LiveFeed, Station
 from app.routing import Point, StraightLineRouter, meters_between
 
@@ -210,24 +210,27 @@ def _bike_leg(router, a: Point, b: Point, end: _End) -> tuple[dict, _End]:
     return leg, end
 
 
-def _end_json(e: _End, feed: LiveFeed) -> dict:
+def _end_json(e: _End, feed: LiveFeed, now: float | None = None) -> dict:
     return _dock_json(
         e.station, feed, bike_minutes=round(e.ride, 1), walk_minutes=round(e.walk, 1),
         ride_fee=ride_fee(e.ride),
         predicted_docks_on_arrival=round(e.est.predicted, 1),
         chance_open=round(e.est.chance * 20) * 5, chance_label=model_v5.label(e.est.chance),
         docks_range=[round(e.est.low), round(e.est.high)], expected_minutes=round(e.expected, 1),
-        backup=None if e.backup is None else {"station_id": e.backup.station_id, "name": e.backup.name})
+        backup=None if e.backup is None else {"station_id": e.backup.station_id, "name": e.backup.name},
+        area_trend=nearby.area_trend(feed, e.station, "docks", now))
 
 
-def _start_json(starts, i: int, e: int, rs: _Starts, walk: list[float], feed: LiveFeed) -> dict:
+def _start_json(starts, i: int, e: int, rs: _Starts, walk: list[float], feed: LiveFeed,
+                now: float | None = None) -> dict:
     est, b = rs.est[i], rs.backup[i][e]
     shown = dict(predicted_bikes_on_arrival=round(est.predicted, 1),
                  chance_bike=round(est.chance * 20) * 5, chance_label=model_v5.label(est.chance),
                  bikes_range=[round(est.low), round(est.high)]) if est.modelled else {}
     return _dock_json(
         starts[i], feed, walk_minutes=round(walk[i], 1), expected_minutes=round(rs.cost[i][e], 1), **shown,
-        backup=None if b is None else {"station_id": starts[b].station_id, "name": starts[b].name})
+        backup=None if b is None else {"station_id": starts[b].station_id, "name": starts[b].name},
+        area_trend=nearby.area_trend(feed, starts[i], "bikes", now))
 
 
 def _best(rated: list[list[_End]], rs: _Starts, rows: list[int], walk1: list[float],
@@ -348,13 +351,13 @@ def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: fl
             bike_leg,
             {"mode": "WALK", "minutes": round(end.walk, 1), **router.leg(e_pt, destination, "WALK")},
         ],
-        "start_dock": _start_json(starts, i, e, rs, walk_all, feed),
-        "end_dock": _end_json(end, feed),
-        "other_end_docks": [_end_json(x, feed) for x in _ranked(rated[r]) if x is not end],   # best first
+        "start_dock": _start_json(starts, i, e, rs, walk_all, feed, now),
+        "end_dock": _end_json(end, feed, now),
+        "other_end_docks": [_end_json(x, feed, now) for x in _ranked(rated[r]) if x is not end],   # best first
         "total_minutes": round(total, 1),
         "expected_minutes": round(expected, 1),
         "at_risk": all(_under(x.est.chance, AT_RISK) for x in rated[r]),
-        "sure_end_dock": None if sure is None else _end_json(sure, feed),   # every nearby dock very low
+        "sure_end_dock": None if sure is None else _end_json(sure, feed, now),   # every nearby dock very low
         "start_at_risk": _under(rs.est[i].chance, AT_RISK),
         "just_walk": just_walk(walk_only, expected),
         "router": router.name,

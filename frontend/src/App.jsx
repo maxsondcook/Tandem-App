@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, CloudSun, CornerDownRight, ExternalLink,
-  Flag, Footprints, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, RefreshCw, Repeat2, SlidersHorizontal,
-  SquareParking, TriangleAlert, Umbrella, Volume2, VolumeX, X,
+  Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, Plus, RefreshCw,
+  Repeat2, SlidersHorizontal, SquareParking, Trash2, TrendingDown, TriangleAlert, Umbrella, Volume2, VolumeX, X,
 } from "lucide-react";
 import { drawRoute, mapAvailable, mapReady, moveTracker, refreshMapTheme, removeTracker } from "./map.js";
 import { listenForThemeShortcut } from "./theme.js";
@@ -93,6 +93,53 @@ function saveOptions(o) {
   try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(o)); } catch { /* blocked: this visit only */ }
 }
 
+// A saved destination stays on this device. Keep the resolved place/coordinates with its label so
+// "To home" does not have to geocode the address again.
+const HOME_KEY = "tandem.home";
+
+function loadHome() {
+  try {
+    const home = JSON.parse(localStorage.getItem(HOME_KEY) || "null");
+    if (home?.v === 1 && typeof home.label === "string" && home.label.trim()) return home;
+  } catch { /* unreadable or blocked: start without a saved home */ }
+  return null;
+}
+
+function saveHome(home) {
+  try {
+    localStorage.setItem(HOME_KEY, JSON.stringify(home));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const PLACES_KEY = "tandem.savedPlaces";
+
+function loadPlaces() {
+  try {
+    const places = JSON.parse(localStorage.getItem(PLACES_KEY) || "[]");
+    if (!Array.isArray(places)) return [];
+    return places.filter((place) =>
+      typeof place?.id === "string"
+      && typeof place.label === "string"
+      && place.label.trim()
+      && typeof place.address === "string"
+      && place.address.trim());
+  } catch {
+    return [];
+  }
+}
+
+function savePlaces(places) {
+  try {
+    localStorage.setItem(PLACES_KEY, JSON.stringify(places));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const optionsSummary = (o) =>
   `${o.avoid_cobblestone ? "Avoids cobblestone" : "Cobblestone allowed"} · ${o.prefer === "safer" ? "Safer roads" : "Fastest"}`;
 
@@ -177,7 +224,7 @@ function RoadNotes({ leg }) {
   );
 }
 
-function AddressField({ id, value, onValue, pickedRef, required, placeholder, className, spoken }) {
+function AddressField({ id, value, onValue, pickedRef, required, placeholder, className, spoken, ariaLabel }) {
   const [items, setItems] = useState([]);
   const [note, setNote] = useState(null);
   const [open, setOpen] = useState(false);
@@ -310,6 +357,7 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
         required={required}
         autoComplete="off"
         role="combobox"
+        aria-label={ariaLabel}
         aria-autocomplete="list"
         aria-expanded={shown ? "true" : "false"}
         aria-controls={`${id}-list`}
@@ -432,6 +480,37 @@ function Step({ mode, verb, place, detail, turns, last, children }) {
   );
 }
 
+// "Filling fast nearby": the dock and its nearest neighbours lost several free docks (or bikes) in the last
+// 15 minutes (app/nearby.py). An early warning the Citi Bike app doesn't give. Facts only, no words for odds.
+function AreaNote({ trend, id }) {
+  if (!trend?.notable) return null;
+  const n = -trend.change;
+  return (
+    <span className="area-note" id={id}>
+      <TrendingDown size={14} aria-hidden="true" />
+      {trend.count === "docks"
+        ? `Filling fast nearby: ${n} fewer free docks in the last ${trend.minutes} min`
+        : `Emptying fast nearby: ${n} fewer bikes in the last ${trend.minutes} min`}
+    </span>
+  );
+}
+
+// "Why this dock?": when the suggested drop-off isn't the one nearest the destination, say what it trades,
+// in minutes and %, e.g. "1 min longer than University Pl, but 100% vs 70% chance of room."
+function whyThisDock(docks, suggestedId) {
+  const s = docks.find((d) => d.station_id === suggestedId);
+  if (!s || docks.length < 2 || s.chance_open == null) return null;
+  const nearest = docks.reduce((a, b) => (b.walk_minutes < a.walk_minutes ? b : a));
+  if (nearest.station_id === s.station_id || nearest.chance_open == null) return null;
+  const diff = (s.bike_minutes + s.walk_minutes) - (nearest.bike_minutes + nearest.walk_minutes);
+  const time = diff >= 0.5 ? `${Math.round(diff)} min longer than ${nearest.name}`
+    : diff <= -0.5 ? `${Math.round(-diff)} min faster than ${nearest.name}`
+      : `About as fast as ${nearest.name}`;
+  if (s.chance_open === nearest.chance_open) return `${time}, same chance of room.`;
+  const odds = `${s.chance_open}% vs ${nearest.chance_open}% chance of room`;
+  return diff >= 0.5 && s.chance_open > nearest.chance_open ? `${time}, but ${odds}.` : `${time}, and ${odds}.`;
+}
+
 // The pick-up dock's % chance that a bike is still there when the rider walks up, and its backup.
 function StartChance({ dock }) {
   if (dock.chance_bike == null) return null;
@@ -441,6 +520,7 @@ function StartChance({ dock }) {
       <span>
         chance a bike is still there when you arrive · expect {dock.bikes_range[0]}–{dock.bikes_range[1]} bikes
         {dock.backup ? <> · Backup: {dock.backup.name}</> : null}
+        <AreaNote trend={dock.area_trend} id="start-area" />
       </span>
     </div>
   );
@@ -488,6 +568,9 @@ function WeatherNote({ weather }) {
 
 // The drop-off docks the planner rated, best expected time first; the suggested one is pre-selected.
 function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPick }) {
+  const why = whyThisDock(docks, suggestedId);
+  // Nearby docks share neighbours, so the area note is shown once, for the dock the rider has chosen.
+  const chosenTrend = docks.find((d) => d.station_id === chosenId)?.area_trend;
   return (
     <div id="dock-picker" role="radiogroup" aria-label="Choose your drop-off dock">
       {docks.map((d) => {
@@ -517,6 +600,13 @@ function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPi
           </button>
         );
       })}
+      <AreaNote trend={chosenTrend} id="end-area" />
+      {why ? (
+        <p id="why-dock">
+          <Info size={15} aria-hidden="true" />
+          <span><strong>Why this dock?</strong> {why}</span>
+        </p>
+      ) : null}
       <p className="dock-note">% chance of room when you get there. Arrival times assume the dock has room.</p>
     </div>
   );
@@ -605,10 +695,17 @@ export default function App() {
   const [loadingWalk, setLoadingWalk] = useState(false);
   const [mapStatus, setMapStatus] = useState("loading");
   const [routeOptions, setRouteOptions] = useState(loadOptions);
+  const [home, setHome] = useState(loadHome);
+  const [homeNotice, setHomeNotice] = useState("");
+  const [savedPlaces, setSavedPlaces] = useState(loadPlaces);
+  const [placesOpen, setPlacesOpen] = useState(false);
+  const [placeLabel, setPlaceLabel] = useState("");
+  const [placeAddress, setPlaceAddress] = useState("");
 
   const here = useRef(null);
   const originPicked = useRef(null);
   const destPicked = useRef(null);
+  const placePicked = useRef(null);
   const trip = useRef(null);
   const nav = useRef(null);
   const speedRef = useRef(speed);
@@ -891,6 +988,79 @@ export default function App() {
     setDestination(fromText === "Finding you…" ? "" : fromText);
     originPicked.current = to && (to.place_id || to.lat != null) ? to : null;
     destPicked.current = from && (from.place_id || from.lat != null) ? from : null;
+  }
+
+  function rememberHome() {
+    const label = destination.trim();
+    if (!label) return;
+    const next = {
+      v: 1,
+      label,
+      place: destPicked.current && (destPicked.current.place_id || destPicked.current.lat != null)
+        ? { ...destPicked.current }
+        : { address: label },
+    };
+    const persisted = saveHome(next);
+    setHome(next);
+    setHomeNotice(persisted ? "Home saved on this device." : "Home saved for this visit.");
+  }
+
+  function goHome() {
+    if (!home) return;
+    setDestination(home.label);
+    destPicked.current = home.place ? { ...home.place } : { address: home.label };
+    setError("");
+    setHomeNotice("Home filled in.");
+  }
+
+  function rememberPlace() {
+    const label = placeLabel.trim();
+    const address = placeAddress.trim();
+    if (!label || !address) return;
+    const match = savedPlaces.find((place) => place.label.toLowerCase() === label.toLowerCase());
+    const place = {
+      id: match?.id || (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`),
+      label,
+      address,
+      place: placePicked.current && (placePicked.current.place_id || placePicked.current.lat != null)
+        ? { ...placePicked.current }
+        : { address },
+    };
+    const next = match
+      ? savedPlaces.map((saved) => saved.id === match.id ? place : saved)
+      : [...savedPlaces, place];
+    const persisted = savePlaces(next);
+    setSavedPlaces(next);
+    setPlaceLabel("");
+    setPlaceAddress("");
+    placePicked.current = null;
+    setHomeNotice(`${label} ${match ? "updated" : "saved"}${persisted ? " on this device" : " for this visit"}.`);
+  }
+
+  function togglePlaces() {
+    setPlacesOpen((open) => {
+      if (!open && !placeAddress.trim()) {
+        setPlaceAddress(destination.trim());
+        placePicked.current = destPicked.current ? { ...destPicked.current } : null;
+      }
+      return !open;
+    });
+  }
+
+  function useSavedPlace(place) {
+    setDestination(place.address);
+    destPicked.current = place.place ? { ...place.place } : { address: place.address };
+    setError("");
+    setPlacesOpen(false);
+    setHomeNotice(`${place.label} filled in.`);
+  }
+
+  function removeSavedPlace(id) {
+    const removed = savedPlaces.find((place) => place.id === id);
+    const next = savedPlaces.filter((place) => place.id !== id);
+    savePlaces(next);
+    setSavedPlaces(next);
+    if (removed) setHomeNotice(`${removed.label} removed.`);
   }
 
   function stopNav() {
@@ -1568,7 +1738,10 @@ export default function App() {
                   <AddressField
                     id="d-addr"
                     value={destination}
-                    onValue={setDestination}
+                    onValue={(value) => {
+                      setDestination(value);
+                      setHomeNotice("");
+                    }}
                     pickedRef={destPicked}
                     placeholder="Where are you going?"
                     required
@@ -1592,6 +1765,123 @@ export default function App() {
                 </div>
               </div>
             </div>
+            <div className="home-shortcut">
+              {home ? (
+                <>
+                  <button type="button" id="home-shortcut" className="home-button" onClick={goHome}>
+                    <House size={16} aria-hidden="true" />
+                    To home
+                  </button>
+                  {destination.trim() && destination.trim() !== home.label ? (
+                    <button type="button" id="save-home" className="home-update" onClick={rememberHome}>
+                      Update home
+                    </button>
+                  ) : null}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  id="save-home"
+                  className="home-button"
+                  disabled={!destination.trim()}
+                  onClick={rememberHome}
+                >
+                  <House size={16} aria-hidden="true" />
+                  Save destination as home
+                </button>
+              )}
+              <button
+                type="button"
+                id="saved-places-toggle"
+                className="home-button"
+                aria-expanded={placesOpen}
+                aria-controls="saved-places-panel"
+                onClick={togglePlaces}
+              >
+                <MapPin size={16} aria-hidden="true" />
+                My places{savedPlaces.length ? ` (${savedPlaces.length})` : ""}
+              </button>
+              <span className="home-notice" role="status">{homeNotice}</span>
+            </div>
+            {placesOpen ? (
+              <div id="saved-places-panel">
+                <div className="saved-places-head">
+                  <div>
+                    <strong>Saved places</strong>
+                    <span>Kept on this device</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="Close saved places"
+                    onClick={() => setPlacesOpen(false)}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </div>
+                {savedPlaces.length ? (
+                  <ul className="saved-places-list">
+                    {savedPlaces.map((place) => (
+                      <li key={place.id}>
+                        <button type="button" className="saved-place-use" onClick={() => useSavedPlace(place)}>
+                          <span className="saved-place-label">{place.label}</span>
+                          <span className="saved-place-address">{place.address}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="saved-place-remove"
+                          aria-label={`Remove ${place.label}`}
+                          onClick={() => removeSavedPlace(place.id)}
+                        >
+                          <Trash2 size={15} aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="saved-places-empty">Save places such as Work, Gym or School for one-tap trips.</p>
+                )}
+                <div className="save-place">
+                  <strong>Save a place</strong>
+                  <div className="save-place-fields">
+                    <input
+                      id="place-label"
+                      value={placeLabel}
+                      maxLength={30}
+                      placeholder="Label, e.g. Work"
+                      aria-label="Place label"
+                      onChange={(event) => setPlaceLabel(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          rememberPlace();
+                        }
+                      }}
+                    />
+                    <AddressField
+                      id="place-address"
+                      value={placeAddress}
+                      placeholder="Street address"
+                      ariaLabel="Place address"
+                      onValue={setPlaceAddress}
+                      pickedRef={placePicked}
+                    />
+                  </div>
+                  <div className="save-place-action">
+                    <button
+                      type="button"
+                      id="save-place"
+                      className="btn btn-secondary btn-sm"
+                      disabled={!placeAddress.trim() || !placeLabel.trim()}
+                      onClick={rememberPlace}
+                    >
+                      <Plus size={15} aria-hidden="true" />
+                      Save
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
             <RouteOptions value={routeOptions} onChange={changeOptions} locked={navigating} />
             <div className="search-cta">
               <button type="submit" id="go" className="btn btn-primary btn-lg" disabled={busy}>

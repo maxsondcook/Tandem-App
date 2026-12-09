@@ -1,7 +1,44 @@
 // What the plan screen shows when the world isn't perfect.
-import { expect, expectNoWords, planTrip, scenario, test } from "./helpers.js";
+import { expect, expectNoWords, pickPlace, planTrip, runUntil, scenario, test, worldMinutes } from "./helpers.js";
 
 test.beforeEach(async ({ request }) => scenario(request));
+
+test("save a Home destination and fill it again after reload [A2]", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#save-home")).toBeDisabled();
+
+  await pickPlace(page, "to", "10 Home");
+  const saved = await page.locator("#d-addr").inputValue();
+  await page.click("#save-home");
+  await expect(page.locator("#home-shortcut")).toHaveText("To home");
+  await expect(page.locator(".home-notice")).toHaveText("Home saved on this device.");
+
+  await page.reload();
+  await page.locator("#d-addr").fill("");
+  await page.click("#home-shortcut");
+  await expect(page.locator("#d-addr")).toHaveValue(saved);
+  await expect(page.locator(".home-notice")).toHaveText("Home filled in.");
+});
+
+test("save a labeled place and fill it again after reload [A2]", async ({ page }) => {
+  await page.goto("/");
+  await page.click("#saved-places-toggle");
+  await page.locator("#place-address").fill("99 Work");
+  const suggestion = page.locator("#place-address-list [role=option]").first();
+  await runUntil(page, suggestion, { ms: 5000, step: 100 });
+  await suggestion.click();
+  const saved = await page.locator("#place-address").inputValue();
+  await page.locator("#place-label").fill("Work");
+  await page.click("#save-place");
+  await expect(page.locator(".saved-place-use", { hasText: "Work" })).toContainText(saved);
+  await expect(page.locator("#saved-places-toggle")).toContainText("(1)");
+
+  await page.reload();
+  await page.click("#saved-places-toggle");
+  await page.locator(".saved-place-use", { hasText: "Work" }).click();
+  await expect(page.locator("#d-addr")).toHaveValue(saved);
+  await expect(page.locator(".home-notice")).toHaveText("Work filled in.");
+});
 
 test("every drop-off dock under 50%: heads-up, plain % only [C10 C17]", async ({ page, request }) => {
   await scenario(request, { chances: { 0: { E1: 10, E2: 20, E3: 30, E4: 10 } } });
@@ -48,4 +85,34 @@ test("a short trip shows no fee note [C18]", async ({ page }) => {
   await page.goto("/");
   await planTrip(page);
   await expect(page.locator("#ride-fee")).toHaveCount(0);
+});
+
+test("suggested drop-off isn't the nearest: why this dock, in minutes and % [C29]", async ({ page, request }) => {
+  await scenario(request, { chances: { 0: { E1: 5 } } });    // Work Corner (nearest) is almost surely full
+  await page.goto("/");
+  await planTrip(page);
+  const why = page.locator("#why-dock");
+  await expect(why).toBeVisible();
+  await expect(why).toContainText("Why this dock?");
+  await expect(why).toContainText("Work Corner");
+  await expect(why).toContainText("vs 5% chance of room");
+  await expectNoWords(page);
+});
+
+test("suggested drop-off is the nearest: no why line [C29]", async ({ page }) => {
+  await page.goto("/");
+  await planTrip(page);
+  await expect(page.locator("#dock-picker")).toBeVisible();
+  await expect(page.locator("#why-dock")).toHaveCount(0);
+});
+
+test("docks near the drop-off filling fast: a note on the dock [C30]", async ({ page, request }) => {
+  // Over 16 minutes Work Corner loses 7 free docks and Work Next 3; the app has watched them all along.
+  await scenario(request, { feed: { 16: { E1: [12, 3], E2: [8, 7] } } });
+  await worldMinutes(request, 17);
+  await page.goto("/");
+  await planTrip(page);
+  await expect(page.locator("#end-area")).toHaveText("Filling fast nearby: 10 fewer free docks in the last 15 min");
+  await expect(page.locator("#start-area")).toHaveCount(0);   // the pick-up area didn't change
+  await expectNoWords(page);
 });

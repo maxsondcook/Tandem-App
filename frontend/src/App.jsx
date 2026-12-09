@@ -277,12 +277,15 @@ function StartChance({ dock }) {
   );
 }
 
-// "Just walk": shown when walking is within 2 minutes of the bike trip; on top and suggested if faster.
+// "Just walk": shown when walking is within 2 minutes of the bike trip. Suggested when it is
+// faster, and also when the weather makes biking a poor choice (then it can be a little slower).
 function JustWalk({ walk, bikeMinutes, chosen, loading, onPick }) {
   const diff = Math.round(walk.minutes - bikeMinutes);
-  const vs = walk.suggested
-    ? `${Math.max(1, -diff)} min faster than biking`
-    : diff <= 0 ? "about the same as biking" : `${diff} min slower than biking, no dock to worry about`;
+  const vs = walk.suggested && diff > 0
+    ? `${diff} min slower than biking, better in this weather`
+    : walk.suggested
+      ? `${Math.max(1, -diff)} min faster than biking`
+      : diff <= 0 ? "about the same as biking" : `${diff} min slower than biking, no dock to worry about`;
   return (
     <div id="just-walk" className={walk.suggested ? "suggested" : ""}>
       <div>
@@ -295,6 +298,13 @@ function JustWalk({ walk, bikeMinutes, chosen, loading, onPick }) {
       </button>
     </div>
   );
+}
+
+// One line on the plan, above the arrival time. Missing when the forecast didn't arrive.
+function WeatherNote({ weather }) {
+  if (!weather?.note) return null;
+  const caution = weather.advice === "walk" || weather.advice === "exposed";
+  return <p id="weather" className={caution ? "caution" : undefined}>{weather.note}</p>;
 }
 
 // The drop-off docks the planner rated, best expected time first; the suggested one is pre-selected.
@@ -1070,6 +1080,7 @@ export default function App() {
             ) : null}
             {walking ? (
               <div id="walk-overview">
+                <WeatherNote weather={base.weather} />
                 <p className="eta">Arrive around {clock(base.just_walk.minutes)}</p>
                 <p className="muted">{mins(base.just_walk.minutes)} walk, no bike</p>
                 <ol className="steps">
@@ -1096,6 +1107,7 @@ export default function App() {
               </p>
             ) : null}
             <div id="overview" hidden={navigating || walking}>
+              {navigating || walking ? null : <WeatherNote weather={base.weather} />}
               <p id="eta">Arrive around {clock(plan.total_minutes)}</p>
               <p id="eta-sub" className="muted">{mins(plan.total_minutes)} total · walk, bike, walk</p>
               <RideFee fee={end.ride_fee} />

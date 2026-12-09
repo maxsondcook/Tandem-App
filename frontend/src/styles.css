@@ -13,6 +13,9 @@ button { padding: 0.55rem 0.9rem; font-size: 1rem; border-radius: 8px; border: 1
 button.primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; font-weight: 600; }
 button:disabled { opacity: 0.5; cursor: default; }
 #eta, .eta { font-size: 1.6rem; font-weight: 700; margin: 1.2rem 0 0.2rem; }
+#weather { margin: 1rem 0 0; line-height: 1.45; }
+#weather.caution { padding: 0.7rem 0.9rem; border-radius: 8px; background: #fffaeb; color: #7a4b08; }
+#weather + #eta, #weather + .eta { margin-top: 0.35rem; }
 #eta-sub, .eta + .muted { margin: 0 0 1rem; }
 #steps, .steps { padding-left: 1.3rem; display: grid; gap: 0.5rem; }
 #steps .detail, .steps .detail { color: #333; font-size: 0.9rem; }

@@ -509,3 +509,19 @@ def test_reroute_warns_with_the_percent_only_when_nothing_else():
     assert r["warning"] == "Your dock dropped to a 20% chance of room. No other dock nearby; keep going."
     r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, chance_fn=fixed(E1=0.25))
     assert "warning" not in r            # 25% is not very low
+
+
+def test_broken_docks_and_bikes_reach_the_plan():
+    """Citi Bike's out-of-service counts are kept and sent with each dock; missing fields count as 0."""
+    f = make_feed(S1=(5, 5), S2=(5, 5), E1=(5, 5), E2=(5, 5))
+    payload = status(S1=(2, 5), S2=(5, 5), E1=(5, 5), E2=(5, 5))
+    for s in payload["data"]["stations"]:
+        if s["station_id"] == "E1":
+            s["num_docks_disabled"] = 3
+        if s["station_id"] == "S1":
+            s["num_bikes_disabled"] = 4
+    f.apply_status(payload, NOW)
+    assert f.status["E1"].docks_disabled == 3 and f.status["E2"].docks_disabled == 0
+    plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST)
+    assert plan["end_dock"]["station_id"] == "E1" and plan["end_dock"]["docks_disabled"] == 3
+    assert plan["start_dock"]["station_id"] == "S1" and plan["start_dock"]["bikes_disabled"] == 4

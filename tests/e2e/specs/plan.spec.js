@@ -116,3 +116,21 @@ test("docks near the drop-off filling fast: a note on the dock [C30]", async ({ 
   await expect(page.locator("#start-area")).toHaveCount(0);   // the pick-up area didn't change
   await expectNoWords(page);
 });
+
+test("broken equipment: docks out of service at the drop-off, many broken bikes at the pick-up [C31]", async ({ page, request }) => {
+  await scenario(request, { feed: { 0: { E1: { docks_disabled: 3 }, S1: { bikes: 2, bikes_disabled: 4 } } } });
+  await page.goto("/");
+  await planTrip(page);
+  await expect(page.locator("#end-service")).toHaveText("3 docks out of service here");
+  await expect(page.locator("#start-service")).toHaveText("More broken bikes than working ones here (4 broken)");
+  await expectNoWords(page);
+});
+
+test("a broken bike or two at the pick-up is not worth a note [C31]", async ({ page, request }) => {
+  await scenario(request, { feed: { 0: { S1: { bikes: 5, bikes_disabled: 2 } } } });
+  await page.goto("/");
+  await planTrip(page);
+  await expect(page.locator("#steps")).toContainText("Home Corner");
+  await expect(page.locator("#start-service")).toHaveCount(0);
+  await expect(page.locator("#end-service")).toHaveCount(0);
+});

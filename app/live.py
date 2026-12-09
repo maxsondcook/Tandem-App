@@ -52,6 +52,8 @@ class Status:
     is_renting: bool
     is_returning: bool
     reported_at: int  # unix seconds, from Citi Bike
+    docks_disabled: int = 0   # out of service; not counted in `docks`
+    bikes_disabled: int = 0   # reported broken; not counted in `bikes`
 
 
 def parse_information(payload: dict) -> dict[str, Station]:
@@ -74,6 +76,8 @@ def parse_status(payload: dict) -> dict[str, Status]:
             is_renting=bool(s.get("is_renting")),
             is_returning=bool(s.get("is_returning")),
             reported_at=int(s.get("last_reported", 0)),
+            docks_disabled=int(s.get("num_docks_disabled") or 0),
+            bikes_disabled=int(s.get("num_bikes_disabled") or 0),
         )
     return out
 

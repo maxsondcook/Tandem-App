@@ -5,6 +5,8 @@ let tracker = null;
 let ready = null;
 
 const dark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+const pink = () => document.documentElement.dataset.theme === "pink";   // pink mode (theme.js)
+let lastDraw = null;   // the last drawRoute call, so a theme change can repaint it
 
 // Colors come from the page's CSS tokens, so the map follows light and dark mode.
 function token(name, fallback) {
@@ -123,6 +125,30 @@ const GOOGLE_DARK = [
   { featureType: "water", elementType: "geometry", stylers: [{ color: "#0c0c0c" }] },
 ];
 
+// Pink mode: blush land, white streets, rose water, plum labels.
+const GOOGLE_PINK = [
+  { elementType: "geometry", stylers: [{ color: "#fcebf0" }] },
+  { elementType: "labels.icon", stylers: [{ visibility: "off" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#8a4a68" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#fcebf0" }] },
+  { featureType: "poi", stylers: [{ visibility: "off" }] },
+  { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: "#f6dbe4" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#ffffff" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#f8d3df" }] },
+  { featureType: "transit", stylers: [{ visibility: "off" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#f4c2d3" }] },
+];
+const googleStyle = () => (pink() ? GOOGLE_PINK : dark() ? GOOGLE_DARK : GOOGLE_LIGHT);
+const googleBackground = () => (pink() ? "#fcebf0" : dark() ? "#161616" : "#f2f2f2");
+
+// The theme changed (pink mode): restyle the basemap and repaint the route and pins in the new colors.
+export function refreshMapTheme() {
+  if (!map) return;
+  if (mapKind === "google") map.setOptions({ styles: googleStyle(), backgroundColor: googleBackground() });
+  if (lastDraw) drawRoute(lastDraw.el, lastDraw.dots, lastDraw.legs, { fit: false });
+  if (tracker && mapKind === "google") tracker.setIcon({ ...tracker.getIcon(), fillColor: COLORS().bike, strokeColor: COLORS().ring });
+}
+
 // The map element can be replaced (the plan view unmounts on an error); start over on the new one.
 function forgetIfMoved(el) {
   if (!map) return;
@@ -138,6 +164,7 @@ export async function drawRoute(el, dots, legs, { fit = true } = {}) {
   await mapReady();
   if (!el || !mapKind) return;
   forgetIfMoved(el);
+  lastDraw = { el, dots, legs };
   const c = COLORS();
   if (mapKind === "google") {
     const g = window.google.maps;
@@ -147,8 +174,8 @@ export async function drawRoute(el, dots, legs, { fit = true } = {}) {
         streetViewControl: false,
         fullscreenControl: false,
         clickableIcons: false,
-        styles: dark() ? GOOGLE_DARK : GOOGLE_LIGHT,
-        backgroundColor: dark() ? "#161616" : "#f2f2f2",
+        styles: googleStyle(),
+        backgroundColor: googleBackground(),
       });
     }
     drawn.forEach((d) => d.setMap(null));

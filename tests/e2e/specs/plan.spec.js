@@ -1,5 +1,5 @@
 // What the plan screen shows when the world isn't perfect.
-import { expect, expectNoWords, pickPlace, planTrip, scenario, test } from "./helpers.js";
+import { expect, expectNoWords, pickPlace, planTrip, runUntil, scenario, test } from "./helpers.js";
 
 test.beforeEach(async ({ request }) => scenario(request));
 
@@ -18,6 +18,26 @@ test("save a Home destination and fill it again after reload [A2]", async ({ pag
   await page.click("#home-shortcut");
   await expect(page.locator("#d-addr")).toHaveValue(saved);
   await expect(page.locator(".home-notice")).toHaveText("Home filled in.");
+});
+
+test("save a labeled place and fill it again after reload [A2]", async ({ page }) => {
+  await page.goto("/");
+  await page.click("#saved-places-toggle");
+  await page.locator("#place-address").fill("99 Work");
+  const suggestion = page.locator("#place-address-list [role=option]").first();
+  await runUntil(page, suggestion, { ms: 5000, step: 100 });
+  await suggestion.click();
+  const saved = await page.locator("#place-address").inputValue();
+  await page.locator("#place-label").fill("Work");
+  await page.click("#save-place");
+  await expect(page.locator(".saved-place-use", { hasText: "Work" })).toContainText(saved);
+  await expect(page.locator("#saved-places-toggle")).toContainText("(1)");
+
+  await page.reload();
+  await page.click("#saved-places-toggle");
+  await page.locator(".saved-place-use", { hasText: "Work" }).click();
+  await expect(page.locator("#d-addr")).toHaveValue(saved);
+  await expect(page.locator(".home-notice")).toHaveText("Work filled in.");
 });
 
 test("every drop-off dock under 50%: heads-up, plain % only [C10 C17]", async ({ page, request }) => {

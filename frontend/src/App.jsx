@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, CloudSun, CornerDownRight, ExternalLink,
-  Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, RefreshCw, Repeat2, SlidersHorizontal,
-  SquareParking, TriangleAlert, Umbrella, Volume2, VolumeX, X,
+  Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, Plus, RefreshCw,
+  Repeat2, SlidersHorizontal, SquareParking, Trash2, TriangleAlert, Umbrella, Volume2, VolumeX, X,
 } from "lucide-react";
 import { drawRoute, mapAvailable, mapReady, moveTracker, refreshMapTheme, removeTracker } from "./map.js";
 import { listenForThemeShortcut } from "./theme.js";
@@ -83,6 +83,32 @@ function loadHome() {
 function saveHome(home) {
   try {
     localStorage.setItem(HOME_KEY, JSON.stringify(home));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const PLACES_KEY = "tandem.savedPlaces";
+
+function loadPlaces() {
+  try {
+    const places = JSON.parse(localStorage.getItem(PLACES_KEY) || "[]");
+    if (!Array.isArray(places)) return [];
+    return places.filter((place) =>
+      typeof place?.id === "string"
+      && typeof place.label === "string"
+      && place.label.trim()
+      && typeof place.address === "string"
+      && place.address.trim());
+  } catch {
+    return [];
+  }
+}
+
+function savePlaces(places) {
+  try {
+    localStorage.setItem(PLACES_KEY, JSON.stringify(places));
     return true;
   } catch {
     return false;
@@ -173,7 +199,7 @@ function RoadNotes({ leg }) {
   );
 }
 
-function AddressField({ id, value, onValue, pickedRef, required, placeholder, className, spoken }) {
+function AddressField({ id, value, onValue, pickedRef, required, placeholder, className, spoken, ariaLabel }) {
   const [items, setItems] = useState([]);
   const [note, setNote] = useState(null);
   const [open, setOpen] = useState(false);
@@ -306,6 +332,7 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
         required={required}
         autoComplete="off"
         role="combobox"
+        aria-label={ariaLabel}
         aria-autocomplete="list"
         aria-expanded={shown ? "true" : "false"}
         aria-controls={`${id}-list`}
@@ -601,10 +628,15 @@ export default function App() {
   const [routeOptions, setRouteOptions] = useState(loadOptions);
   const [home, setHome] = useState(loadHome);
   const [homeNotice, setHomeNotice] = useState("");
+  const [savedPlaces, setSavedPlaces] = useState(loadPlaces);
+  const [placesOpen, setPlacesOpen] = useState(false);
+  const [placeLabel, setPlaceLabel] = useState("");
+  const [placeAddress, setPlaceAddress] = useState("");
 
   const here = useRef(null);
   const originPicked = useRef(null);
   const destPicked = useRef(null);
+  const placePicked = useRef(null);
   const trip = useRef(null);
   const nav = useRef(null);
   const speedRef = useRef(speed);
@@ -910,6 +942,56 @@ export default function App() {
     destPicked.current = home.place ? { ...home.place } : { address: home.label };
     setError("");
     setHomeNotice("Home filled in.");
+  }
+
+  function rememberPlace() {
+    const label = placeLabel.trim();
+    const address = placeAddress.trim();
+    if (!label || !address) return;
+    const match = savedPlaces.find((place) => place.label.toLowerCase() === label.toLowerCase());
+    const place = {
+      id: match?.id || (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`),
+      label,
+      address,
+      place: placePicked.current && (placePicked.current.place_id || placePicked.current.lat != null)
+        ? { ...placePicked.current }
+        : { address },
+    };
+    const next = match
+      ? savedPlaces.map((saved) => saved.id === match.id ? place : saved)
+      : [...savedPlaces, place];
+    const persisted = savePlaces(next);
+    setSavedPlaces(next);
+    setPlaceLabel("");
+    setPlaceAddress("");
+    placePicked.current = null;
+    setHomeNotice(`${label} ${match ? "updated" : "saved"}${persisted ? " on this device" : " for this visit"}.`);
+  }
+
+  function togglePlaces() {
+    setPlacesOpen((open) => {
+      if (!open && !placeAddress.trim()) {
+        setPlaceAddress(destination.trim());
+        placePicked.current = destPicked.current ? { ...destPicked.current } : null;
+      }
+      return !open;
+    });
+  }
+
+  function useSavedPlace(place) {
+    setDestination(place.address);
+    destPicked.current = place.place ? { ...place.place } : { address: place.address };
+    setError("");
+    setPlacesOpen(false);
+    setHomeNotice(`${place.label} filled in.`);
+  }
+
+  function removeSavedPlace(id) {
+    const removed = savedPlaces.find((place) => place.id === id);
+    const next = savedPlaces.filter((place) => place.id !== id);
+    savePlaces(next);
+    setSavedPlaces(next);
+    if (removed) setHomeNotice(`${removed.label} removed.`);
   }
 
   function stopNav() {
@@ -1635,8 +1717,98 @@ export default function App() {
                   Save destination as home
                 </button>
               )}
+              <button
+                type="button"
+                id="saved-places-toggle"
+                className="home-button"
+                aria-expanded={placesOpen}
+                aria-controls="saved-places-panel"
+                onClick={togglePlaces}
+              >
+                <MapPin size={16} aria-hidden="true" />
+                My places{savedPlaces.length ? ` (${savedPlaces.length})` : ""}
+              </button>
               <span className="home-notice" role="status">{homeNotice}</span>
             </div>
+            {placesOpen ? (
+              <div id="saved-places-panel">
+                <div className="saved-places-head">
+                  <div>
+                    <strong>Saved places</strong>
+                    <span>Kept on this device</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="Close saved places"
+                    onClick={() => setPlacesOpen(false)}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                </div>
+                {savedPlaces.length ? (
+                  <ul className="saved-places-list">
+                    {savedPlaces.map((place) => (
+                      <li key={place.id}>
+                        <button type="button" className="saved-place-use" onClick={() => useSavedPlace(place)}>
+                          <span className="saved-place-label">{place.label}</span>
+                          <span className="saved-place-address">{place.address}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="saved-place-remove"
+                          aria-label={`Remove ${place.label}`}
+                          onClick={() => removeSavedPlace(place.id)}
+                        >
+                          <Trash2 size={15} aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="saved-places-empty">Save places such as Work, Gym or School for one-tap trips.</p>
+                )}
+                <div className="save-place">
+                  <strong>Save a place</strong>
+                  <div className="save-place-fields">
+                    <input
+                      id="place-label"
+                      value={placeLabel}
+                      maxLength={30}
+                      placeholder="Label, e.g. Work"
+                      aria-label="Place label"
+                      onChange={(event) => setPlaceLabel(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          rememberPlace();
+                        }
+                      }}
+                    />
+                    <AddressField
+                      id="place-address"
+                      value={placeAddress}
+                      placeholder="Street address"
+                      ariaLabel="Place address"
+                      onValue={setPlaceAddress}
+                      pickedRef={placePicked}
+                    />
+                  </div>
+                  <div className="save-place-action">
+                    <button
+                      type="button"
+                      id="save-place"
+                      className="btn btn-secondary btn-sm"
+                      disabled={!placeAddress.trim() || !placeLabel.trim()}
+                      onClick={rememberPlace}
+                    >
+                      <Plus size={15} aria-hidden="true" />
+                      Save
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : null}
             <RouteOptions value={routeOptions} onChange={changeOptions} locked={navigating} />
             <div className="search-cta">
               <button type="submit" id="go" className="btn btn-primary btn-lg" disabled={busy}>

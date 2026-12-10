@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, CloudSun, CornerDownRight, ExternalLink,
   Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, Plus, RefreshCw,
-  Repeat2, SlidersHorizontal, SquareParking, Trash2, TrendingDown, TriangleAlert, Umbrella, Volume2, VolumeX, Wrench, X,
+  Repeat2, Send, Share2, SlidersHorizontal, SquareParking, Trash2, TrendingDown, TriangleAlert, Umbrella, Volume2, VolumeX,
+  Wrench, X,
 } from "lucide-react";
 import { drawRoute, mapAvailable, mapReady, moveTracker, refreshMapTheme, removeTracker } from "./map.js";
 import { listenForThemeShortcut } from "./theme.js";
 import { BrandMark, ChanceRing, humanAge, Intro, JourneyBar, ManeuverIcon, PlanSkeleton, Time } from "./ui.jsx";
 import { applyTranscript, recognitionConstructor, speak, speechRecognitionSupported } from "./speech.js";
 import { createGuide, notePosition, routeRerouteLine, routeStartLine } from "./guidance.js";
+import { createShare, endShare, loadShare, offerLink, routeUpdate, sendPosition, shareUrl } from "./share.js";
 
 const clock = (minutesFromNow) =>
   new Date(Date.now() + minutesFromNow * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -639,6 +641,8 @@ const RIDE_KEY = "tandem.ride";
 const RIDE_MAX_AGE_MS = 3 * 60 * 60 * 1000;   // older than 3 hours: the ride is over, start fresh
 const SAVE_EVERY_MS = 2000;
 const START_CHECK_MS = 30000;   // pick-up dock re-check while walking (PRD says ~1 min; 30 s for fast sims)
+const SHARE_SIM_MS = 2000;       // Share my ETA: a simulated ride sends its position this often (it moves fast)
+const SHARE_GPS_MS = 10000;      // ...and a real ride this often
 
 function saveRide(t, n, speed) {
   try {
@@ -723,6 +727,9 @@ export default function App() {
   const [placesOpen, setPlacesOpen] = useState(false);
   const [placeLabel, setPlaceLabel] = useState("");
   const [placeAddress, setPlaceAddress] = useState("");
+  const [sharing, setSharing] = useState(loadShare);   // Share my ETA: {id, key, path} while a link is live
+  const [shareMsg, setShareMsg] = useState("");
+  const [shareBusy, setShareBusy] = useState(false);
 
   const here = useRef(null);
   const originPicked = useRef(null);
@@ -744,7 +751,11 @@ export default function App() {
   const wakeGen = useRef(0);
   const gpsRef = useRef(() => {});
   const optionsRef = useRef(routeOptions);
+  const shareRef = useRef(sharing);
+  const shareSent = useRef({ at: 0, route: "" });   // when a position last went out, and for which route
+  const lastFix = useRef(null);                     // the last GPS position on a real ride
   audioRef.current = audioOn;
+  shareRef.current = sharing;
   speedRef.current = speed;
   optionsRef.current = routeOptions;
 
@@ -1086,6 +1097,7 @@ export default function App() {
   }
 
   function stopNav() {
+    if (shareRef.current) stopShare();   // a new plan, or the simulated ride stopped: the link would be wrong
     if (nav.current) clearInterval(nav.current.timer);
     nav.current = null;
     clearRide();
@@ -1225,6 +1237,13 @@ export default function App() {
     nav.current.timer = null;
     clearRide();
     moveTracker(leg.pts[leg.pts.length - 1], 0, true);
+    if (shareRef.current) {
+      // The friend sees "Arrived" for a while; the link then ends on its own.
+      pushShare(leg.pts[leg.pts.length - 1], { seconds_left: 0, leg: nav.current.legs.length - 1, arrived: true, simulated: true }, 0);
+      shareRef.current = null;
+      setSharing(null);
+      setShareMsg("You've arrived. Your link shows that for 30 minutes, then stops working.");
+    }
     setArrived(true);
     setRerouteCard(null);
     setBanner({
@@ -1497,6 +1516,7 @@ export default function App() {
     let secondsLeft = (1 - n.d / leg.total) * leg.seconds;
     for (let k = n.i + 1; k < n.legs.length; k++) secondsLeft += n.legs[k].seconds;
     const secondsAll = n.legs.reduce((sum, l) => sum + l.seconds, 0) || 1;
+    pushShare(pos, { heading, seconds_left: Math.round(secondsLeft), leg: n.i, simulated: true }, SHARE_SIM_MS);
 
     setBanner((b) => {
       const base = {
@@ -1633,8 +1653,97 @@ export default function App() {
     startNav();
   }
 
+  // ---- Share my ETA (share.js; the friend's page is ShareView.jsx) ----
+
+  const routeKey = () => `${trip.current?.plan?.start_dock?.station_id}>${trip.current?.end?.station_id}`;
+
+  // The route as the rider will follow it now, and where on it they are.
+  function shareRoute() {
+    const n = nav.current;
+    return n?.legs?.length ? { legs: n.legs, leg: n.i } : { legs: trip.current?.plan?.route || [], leg: 0 };
+  }
+
+  function secondsLeftNow() {
+    const n = nav.current;
+    if (!n?.timer) return (plan?.total_minutes ?? 0) * 60;
+    let left = (1 - n.d / n.legs[n.i].total) * n.legs[n.i].seconds;
+    for (let k = n.i + 1; k < n.legs.length; k++) left += n.legs[k].seconds;
+    return left;
+  }
+
+  // Send where the rider is, at most every `everyMs` (at once after a reroute or on arrival).
+  // Called from the simulation's timer and the GPS watch, so it reads refs only.
+  function pushShare(pos, extra, everyMs) {
+    const s = shareRef.current;
+    if (!s || !pos) return;
+    const now = Date.now();
+    const key = routeKey();
+    const rerouted = key !== shareSent.current.route;
+    if (!rerouted && !extra.arrived && now - shareSent.current.at < everyMs) return;
+    shareSent.current = { at: now, route: key };
+    const t = trip.current;
+    const body = { lat: pos[0], lon: pos[1], ...extra };
+    if (rerouted && t?.plan) {
+      Object.assign(body, routeUpdate({ ...shareRoute(), startDock: t.plan.start_dock, endDock: t.end }), extra.leg == null ? {} : { leg: extra.leg });
+    }
+    sendPosition(s, body).then((result) => {
+      if (shareRef.current !== s || (result !== "ended" && result !== "arrived")) return;
+      shareRef.current = null;
+      setSharing(null);
+      setShareMsg(result === "arrived"
+        ? "You've arrived. Your link shows that for 30 minutes, then stops working."
+        : "Your live link has ended.");
+    });
+  }
+
+  async function handOver(s) {
+    const text = `Follow my Citi Bike ride live. I should get there around ${clock(secondsLeftNow() / 60)}.`;
+    const how = await offerLink(shareUrl(s), text);
+    setShareMsg(how === "copied" ? "Link copied. Paste it to whoever you're meeting."
+      : how === "shared" ? "Link sent. It stops working when you arrive."
+        : how === "failed" ? `Copy this link: ${shareUrl(s)}` : "");
+  }
+
+  async function startShare() {
+    const t = trip.current;
+    if (!t?.plan || shareBusy) return;
+    setShareBusy(true);
+    setShareMsg("");
+    try {
+      const n = nav.current;
+      const s = await createShare({
+        ...shareRoute(),
+        destination: t.plan.destination,
+        startDock: t.plan.start_dock,
+        endDock: t.end || t.plan.end_dock,
+        arriveAt: Date.now() / 1000 + secondsLeftNow(),
+        simulated: !!n?.timer,
+        position: n?.timer ? n.pos : lastFix.current,
+      });
+      shareSent.current = { at: Date.now(), route: routeKey() };
+      shareRef.current = s;
+      setSharing(s);
+      await handOver(s);
+    } catch (err) {
+      setShareMsg(err.message || "Couldn't make a link right now.");
+    } finally {
+      setShareBusy(false);
+    }
+  }
+
+  function stopShare(note = "Stopped sharing. The link no longer works.") {
+    const s = shareRef.current;
+    shareRef.current = null;
+    setSharing(null);
+    setShareMsg(note);
+    endShare(s);
+  }
+
   gpsRef.current = (pos) => {
     if (nav.current?.timer) return;
+    lastFix.current = [pos.coords.latitude, pos.coords.longitude];
+    const heading = Number.isFinite(pos.coords.heading) ? pos.coords.heading : undefined;
+    pushShare(lastFix.current, { heading }, SHARE_GPS_MS);
     const ev = notePosition(guideRef.current, pos.coords.latitude, pos.coords.longitude, {
       accuracy: pos.coords.accuracy,
       trusted: false,
@@ -2064,6 +2173,43 @@ export default function App() {
                 />
                 <RideFee fee={end.ride_fee} />
               </div>
+
+              {walking || route.length < 3 ? null : (
+                <div id="share-eta" className={`card share-eta${sharing ? " is-live" : ""}`}>
+                  <div className="share-eta-row">
+                    <div className="share-eta-copy">
+                      <strong>
+                        {sharing ? <span className="live-dot" aria-hidden="true" /> : null}
+                        {sharing ? "Sharing your ETA live" : "Share your ETA"}
+                      </strong>
+                      <span>
+                        {sharing
+                          ? "Anyone with the link can follow this ride until you arrive."
+                          : "Send a live link. It stops working when you arrive."}
+                      </span>
+                    </div>
+                    <div className="share-eta-actions">
+                      {sharing ? (
+                        <>
+                          <button type="button" id="share-send" className="btn btn-secondary btn-sm" onClick={() => handOver(sharing)}>
+                            <Send size={15} aria-hidden="true" />
+                            Send link
+                          </button>
+                          <button type="button" id="share-stop" className="btn btn-ghost btn-sm" onClick={() => stopShare()}>
+                            Stop
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" id="share-start" className="btn btn-primary btn-sm" disabled={shareBusy} onClick={startShare}>
+                          <Share2 size={15} aria-hidden="true" />
+                          {shareBusy ? "Making link…" : "Share"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {shareMsg ? <p className="share-eta-msg" role="status">{shareMsg}</p> : null}
+                </div>
+              )}
 
               {walking ? (
                 <div id="walk-overview" className="card">

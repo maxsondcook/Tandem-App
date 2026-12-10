@@ -121,7 +121,7 @@ def test_c26_a_closed_block_is_never_chosen_in_either_mode(prefer):
     closed = [("Hudson Street", north(200, 400), {"start": date(2026, 12, 1), "end": date(2026, 12, 31)})]
     leg = choose(FakeGoogle(), city(closures=closed), prefer=prefer)
     assert not on_avenue(leg, LON)
-    assert all(n["kind"] == "safer" for n in leg["road_notes"])    # never a closure note: it was avoided
+    assert all(n["kind"] in ("safer", "already_safest") for n in leg["road_notes"])   # never a closure note
 
 
 def test_a_closure_that_ended_yesterday_is_ignored():
@@ -167,7 +167,16 @@ def test_c25_a_safer_route_too_much_longer_falls_back_to_fastest():
 def test_safer_roads_keeps_the_fastest_when_it_is_also_the_safest():
     roads = city(lanes=[("protected", north(0, 1000))])
     leg = choose(FakeGoogle(), roads, prefer="safer")
-    assert leg["path"] == [A_DOCK, B_DOCK] and leg["road_notes"] == []
+    assert leg["path"] == [A_DOCK, B_DOCK]
+    assert leg["road_notes"] == [{"kind": "already_safest",
+                                  "text": "Already the safest route: 1.0 km of protected bike lane, "
+                                          "no cyclist crash sites"}]
+
+
+def test_already_safest_without_a_lane_still_says_so():
+    crashes = [(40.7300 + 500 * LAT_M, LON)]                 # one on avenue A, only one route
+    leg = choose(FakeGoogle(alts=((LON, 4.0),)), city(crashes=crashes), prefer="safer")
+    assert leg["road_notes"] == [{"kind": "already_safest", "text": "Already the safest route we found"}]
 
 
 # ---- when the route can't be checked ----

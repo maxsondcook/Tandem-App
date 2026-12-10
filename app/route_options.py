@@ -129,6 +129,8 @@ def choose_bike_leg(inner, a, b, options: RouteOptions, roads, when: datetime) -
                                                                    reps[fastest])})
             elif min(cost.values()) < cost[fastest] - 1e-9:
                 notes.append({"kind": "no_safer_route", "text": "No safer route close enough; showing the fastest."})
+            else:
+                notes.append({"kind": "already_safest", "text": _already_safest_text(reps[pick])})
     else:
         # Nothing clean even with the via-point: the least-bad route, and say so.
         pick = min(range(len(cands)), key=lambda i: (len(reps[i].closures),
@@ -183,6 +185,21 @@ def _safer_text(extra_min: float, pick: RoadReport, fastest: RoadReport) -> str:
     if lane >= 200:
         return f"{head}, {lane / 1000:.1f} km more bike lane"
     return f"{head}, smoother streets"
+
+
+def _already_safest_text(r: RoadReport) -> str:
+    """Safer roads kept the fastest route because it is also the safest: say what makes it safe."""
+    protected = r.lanes["protected"] / 1000
+    lane = (r.lanes["protected"] + r.lanes["painted"]) / 1000
+    if protected >= 0.2:
+        text = f"Already the safest route: {protected:.1f} km of protected bike lane"
+    elif lane >= 0.2:
+        text = f"Already the safest route: {lane:.1f} km of bike lane"
+    else:
+        text = "Already the safest route we found"
+    if r.crashes == 0:
+        text += ", no cyclist crash sites"
+    return text
 
 
 def _round10(m: float) -> int:

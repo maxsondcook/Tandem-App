@@ -114,7 +114,7 @@ Each bike leg in the response gets two new fields:
 ```
 
 - `checked: false` means straight lines (over budget or no key): the route could not be checked.
-- `road_notes[].kind` is one of `cobblestone_dock`, `cobblestone` (red: unavoidable), `closure` (red: unavoidable, "Goes past construction on Hudson Street; the street may be closed."), `safer`, `no_safer_route`, `not_checked`.
+- `road_notes[].kind` is one of `cobblestone_dock`, `cobblestone` (red: unavoidable), `closure` (red: unavoidable, "Goes past construction on Hudson Street; the street may be closed."), `safer`, `no_safer_route`, `already_safest` (Safer roads on, and the fastest route is also the safest: "Already the safest route: 2.6 km of protected bike lane, no cyclist crash sites"), `not_checked`.
 - `minutes` on the bike leg is the chosen route's own ride time. The plan's `total_minutes`, `expected_minutes` and the drop-off dock's `bike_minutes` and fee follow it. The drop-off % stays the one for the estimated arrival.
 - `checked` is also false if the road files in `app/roads/` are missing on the server.
 

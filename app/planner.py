@@ -420,7 +420,9 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
         return {"reroute": False, "station_id": station_id, "docks_now": None if st is None else st.docks,
                 "warning": (forced or "") + " No other dock nearby yet; keep going."}
     pts = [(e.lat, e.lon) for e in ends]
-    ride = router.minutes([position], pts, "BICYCLE")[0]
+    # The rider's position snapped to a ~100 m grid, so checks 15 s apart reuse Google's saved times
+    # (app/routing.py). Off by at most ~70 m, well under a minute of riding.
+    ride = router.minutes([snap(position)], pts, "BICYCLE")[0]
     walk = [row[0] for row in router.minutes(pts, [destination], "WALK")]
     rated = _rate(feed, ends, [ride], walk, _between(ends), [0.0], now, chance_fn)[0]
 
@@ -606,6 +608,11 @@ def _real_plan(feed, router, position, destination, now, chance_fn, bike_fn, avo
     plan = plan_trip(feed, router, position, destination, now, chance_fn, bike_fn, exclude=avoid,
                      start_id=best["start_dock"]["station_id"], end_id=end_id)
     return best if "error" in plan else plan
+
+
+def snap(p: Point) -> Point:
+    """A point rounded to 3 decimals: about 110 m north-south, 85 m east-west in NYC."""
+    return (round(p[0], 3), round(p[1], 3))
 
 
 def mins_text(m: float) -> str:

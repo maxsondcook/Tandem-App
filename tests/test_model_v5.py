@@ -21,8 +21,7 @@ def test_trees_and_table_match_the_model_repo_exactly(count):
     model = m.model(count)
     assert model.meta.get("count", "docks") == count
     for row in json.loads((m.FOLDERS[count] / "check.json").read_text()):
-        x = [row[k] for k in ("n", "capacity", "trend15", "trend5", "missing", "habit")] + \
-            [row["h"], row["hour_dec"], row["day_type"]]
+        x = [m._num(row[m.BASE_INPUTS.get(f, f)]) for f in model.features]     # v5: 9 inputs; v6 adds more
         pred = min(max(row["n"] + float(model.predict([x])[0]), 0), row["capacity"])
         assert pred == pytest.approx(row["pred"], abs=1e-4)
         i = model.row[row["station_id"]]
@@ -109,3 +108,30 @@ def test_bike_inputs_use_bikes_and_their_trend():
     assert (x["n"], x["trend5"], x["trend15"], x["missing"]) == (4.0, -2.0, -5.0, 0.0)
     est = m.bike_chances(f, [f.stations["X"]], [4.0], now)[0]
     assert 0 <= est.chance <= 1 and est.low <= est.high
+
+
+def test_neighbour_inputs_use_the_recorded_neighbours():
+    """v6 inputs, as model/v6_inputs.neighbour_arrays: fill over the neighbours reported now, 15-minute
+    change over those also seen 15 minutes ago; the dock itself is not counted; none in range -> None."""
+    info = {"data": {"stations": [
+        {"station_id": "A", "name": "A", "lat": 40.7300, "lon": -73.99, "capacity": 10},
+        {"station_id": "B", "name": "B", "lat": 40.7309, "lon": -73.99, "capacity": 20},   # ~100 m
+        {"station_id": "C", "name": "C", "lat": 40.7318, "lon": -73.99, "capacity": 10},   # ~200 m
+        {"station_id": "F", "name": "F", "lat": 40.7750, "lon": -73.99, "capacity": 10}]}}  # ~5 km
+    now = datetime(2026, 12, 2, 17, 30, tzinfo=NY).timestamp()
+
+    def payload(docks):
+        return {"last_updated": now, "data": {"stations": [
+            {"station_id": s, "num_bikes_available": 1, "num_docks_available": d, "is_installed": 1,
+             "is_renting": 1, "is_returning": 1, "last_reported": now} for s, d in docks.items()]}}
+
+    f = LiveFeed()
+    f.stations = parse_information(info)
+    f.apply_status(payload({"A": 1, "B": 4, "F": 3}), now - 15 * 60)       # C not reported yet
+    f.apply_status(payload({"A": 1, "B": 10, "C": 5, "F": 3}), now)
+    assert m.nearest(f, f.stations["A"], 5, 600) == ["B", "C"]
+    a = m.neighbour_inputs(f, f.stations["A"], now, "docks", k=5, max_m=600, minutes=15)
+    assert a["nbr_fill"] == pytest.approx((10 + 5) / (20 + 10))
+    assert a["nbr_t15"] == 10 - 4                                            # C has no 15-minute history
+    far = m.neighbour_inputs(f, f.stations["F"], now, "docks", k=5, max_m=600, minutes=15)
+    assert far == {"nbr_fill": None, "nbr_t15": None}

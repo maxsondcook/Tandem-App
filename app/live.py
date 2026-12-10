@@ -42,6 +42,10 @@ class Station:
     lat: float
     lon: float
     capacity: int
+    # Citi Bike's own "rent here" links from the feed (GBFS rental_uris). They open the Citi Bike app
+    # on its QR scanner; Tandem can't unlock bikes itself (no public unlock API), so it hands off there.
+    unlock_ios: str | None = None
+    unlock_android: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,12 +60,19 @@ class Status:
     bikes_disabled: int = 0   # reported broken; not counted in `bikes`
 
 
+def _https(url) -> str | None:
+    """Only pass on https links, so a bad feed value can't put another kind of link on the page."""
+    return url if isinstance(url, str) and url.startswith("https://") else None
+
+
 def parse_information(payload: dict) -> dict[str, Station]:
-    return {
-        s["station_id"]: Station(s["station_id"], s["name"], float(s["lat"]), float(s["lon"]),
-                                 int(s.get("capacity") or 0))
-        for s in payload["data"]["stations"]
-    }
+    out = {}
+    for s in payload["data"]["stations"]:
+        uris = s.get("rental_uris") or {}
+        out[s["station_id"]] = Station(s["station_id"], s["name"], float(s["lat"]), float(s["lon"]),
+                                       int(s.get("capacity") or 0),
+                                       unlock_ios=_https(uris.get("ios")), unlock_android=_https(uris.get("android")))
+    return out
 
 
 def parse_status(payload: dict) -> dict[str, Status]:

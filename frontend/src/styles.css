@@ -1246,3 +1246,36 @@ html { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 .checkin-copy strong { font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
 .checkin-copy span { font-size: 13px; color: var(--ink-2); }
 .checkin-actions { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; }
+
+/* ---------- Share my ETA ---------- */
+
+/* The rider's card: share a live link, then send it again or stop. */
+.share-eta { padding: 14px 14px 14px 16px; display: grid; gap: 10px; }
+.share-eta-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.share-eta-copy { display: grid; gap: 2px; min-width: 0; }
+.share-eta-copy strong { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.share-eta-copy span { font-size: 13px; color: var(--ink-2); }
+.share-eta-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.share-eta .live-dot { background: var(--good); color: var(--good); }
+.share-eta .live-dot::after { animation: ping 2.4s var(--ease-out) infinite; }
+.share-eta-msg { margin: 0; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .share-eta-row { flex-wrap: wrap; }
+  .share-eta-actions { width: 100%; }
+  .share-eta-actions .btn { flex: 1; }
+}
+
+/* The friend's page (/s/<id>) */
+.share-card { padding: 18px; display: grid; gap: 12px; }
+.share-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.share-phase { display: flex; align-items: flex-start; gap: 9px; margin: 0; font-size: 15px; line-height: 1.4; }
+.share-phase svg { flex: none; margin-top: 2px; color: var(--ink-2); }
+.share-note { margin: 0; font-size: 13px; color: var(--ink-3); }
+.share-over h2 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+.share-over p { margin: 0; font-size: 14px; color: var(--ink-2); }
+.share-over .btn { justify-self: start; text-decoration: none; }
+.share-loading { color: var(--ink-2); font-size: 14px; }
+.share-page .map-slot { height: 52vh; min-height: 300px; }
+@media (min-width: 960px) {
+  .share-page .map-slot { height: auto; }
+}

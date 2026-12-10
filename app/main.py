@@ -14,7 +14,7 @@ from pathlib import Path
 
 from flask import Flask, jsonify, request, send_from_directory
 
-from app import budget, checkins, db, roads
+from app import budget, checkins, db, roads, share
 from app.live import feed
 from app.planner import check_reroute, end_route, plan_trip, recheck_start, reroute_start, walk_route
 from app.route_options import OptionsRouter, parse_options
@@ -33,6 +33,17 @@ app = Flask(__name__)
 @app.get("/")
 def index():
     return send_from_directory(PAGE_DIR, "index.html")
+
+
+@app.get("/s/<share_id>")
+def share_page(share_id):
+    """A friend's page for a shared ETA (Share my ETA): the same one-page app, which reads the id from
+    the path. The link is what lets someone follow the ride, so it isn't cached or passed on."""
+    res = send_from_directory(PAGE_DIR, "index.html")
+    res.headers["Cache-Control"] = "no-store"
+    res.headers["Referrer-Policy"] = "no-referrer"
+    res.headers["X-Robots-Tag"] = "noindex"
+    return res
 
 
 @app.get("/assets/<path:name>")
@@ -82,13 +93,16 @@ if os.environ.get("LIVE_FEED", "1") == "1":
 # Typing fires a suggestion lookup every few keystrokes, so it gets its own, larger allowance.
 RATE_LIMIT = int(os.environ.get("RATE_LIMIT_PER_MIN", "30"))
 SUGGEST_RATE_LIMIT = int(os.environ.get("SUGGEST_RATE_LIMIT_PER_MIN", "90"))
+# Share my ETA: the rider's page sends a position every few seconds and each friend's page reads every
+# few seconds (no Google calls), so it gets a larger allowance of its own.
+SHARE_RATE_LIMIT = int(os.environ.get("SHARE_RATE_LIMIT_PER_MIN", "120"))
 _hits: dict[tuple[str, str], deque] = defaultdict(deque)
 _hits_lock = threading.Lock()
 
 
 def _rate_limited(bucket: str = "api") -> bool:
     ip = request.headers.get("X-Forwarded-For", request.remote_addr or "?").split(",")[0].strip()
-    limit = SUGGEST_RATE_LIMIT if bucket == "suggest" else RATE_LIMIT
+    limit = {"suggest": SUGGEST_RATE_LIMIT, "share": SHARE_RATE_LIMIT}.get(bucket, RATE_LIMIT)
     now = time.time()
     with _hits_lock:
         q = _hits[(bucket, ip)]
@@ -336,6 +350,71 @@ def checkin_summary():
         return jsonify(checkins.summary(include_simulated=request.args.get("simulated") == "1"))
     except Exception:
         return jsonify(error="Check-ins are not available right now."), 503
+
+
+_SHARE_GONE = "This ride is over, or the link has ended."
+
+
+def _no_store(res):
+    res.headers["Cache-Control"] = "no-store"
+    return res
+
+
+@app.post("/api/share")
+def share_create():
+    """Share my ETA (app/share.py): {legs, destination, start_dock, end_dock, arrive_at, simulated, leg,
+    position?} -> {id, key, path}. Only the rider's page gets the key; the link is /s/<id>."""
+    if _rate_limited():
+        return jsonify(error="Too many requests; wait a minute."), 429
+    try:
+        s = share.store.create(_body())
+    except ValueError as exc:
+        return jsonify(error=f"Couldn't share this trip: {exc}."), 400
+    except OverflowError as exc:
+        return jsonify(error=str(exc)), 503
+    return _no_store(jsonify(id=s.id, key=s.key, path=f"/s/{s.id}", expires_at=round(s.expires_at()))), 201
+
+
+@app.post("/api/share/<share_id>/position")
+def share_position(share_id):
+    """The rider's page: {key, lat, lon, heading?, seconds_left?, leg?, arrived?, legs?, end_dock?}."""
+    if _rate_limited("share"):
+        return jsonify(error="Too many requests; wait a minute."), 429
+    body = _body()
+    try:
+        s = share.store.update(share_id, body.get("key"), body)
+    except share.ShareGone:
+        return jsonify(error=_SHARE_GONE, ended=True), 410
+    except share.WrongKey:
+        return jsonify(error="Only the rider's phone can update this link."), 403
+    except ValueError as exc:
+        return jsonify(error=f"Bad position: {exc}."), 400
+    return _no_store(jsonify(ok=True, arrived=s.arrived_at is not None, expires_at=round(s.expires_at())))
+
+
+@app.post("/api/share/<share_id>/end")
+def share_end(share_id):
+    """The rider tapped Stop: {key}. The link ends now."""
+    if _rate_limited("share"):
+        return jsonify(error="Too many requests; wait a minute."), 429
+    try:
+        share.store.end(share_id, _body().get("key"))
+    except share.ShareGone:
+        return jsonify(ok=True, ended=True)          # already over: nothing to stop
+    except share.WrongKey:
+        return jsonify(error="Only the rider's phone can stop this link."), 403
+    return jsonify(ok=True, ended=True)
+
+
+@app.get("/api/share/<share_id>")
+def share_view(share_id):
+    """The friend's page: where the rider is, the route left, and when they'll arrive. No key needed."""
+    if _rate_limited("share"):
+        return jsonify(error="Too many requests; wait a minute."), 429
+    try:
+        return _no_store(jsonify(share.store.view(share_id)))
+    except share.ShareGone:
+        return _no_store(jsonify(error=_SHARE_GONE, ended=True)), 404
 
 
 @app.post("/api/end-route")

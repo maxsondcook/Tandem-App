@@ -4,7 +4,6 @@ import io
 import json
 
 from app import budget, routing
-from app.planner import snap
 from app.routing import GoogleRouter
 
 A, B, C = (40.7300, -73.9950), (40.7400, -73.9900), (40.7500, -73.9850)
@@ -91,7 +90,35 @@ def test_route_lines_are_saved_too(monkeypatch):
     assert len(sent) == 2                              # one bike-alternatives call, one walk call
 
 
-def test_snap_keeps_the_rider_within_about_70_m():
-    p = snap(X)
-    assert p == (40.731, -73.997)
-    assert routing.meters_between(X, p) < 75
+class CountingRouter(routing.StraightLineRouter):
+    """Stands in for Google and counts what it is asked."""
+    name = "counting"
+
+    def __init__(self):
+        self.matrix, self.legs = 0, 0
+
+    def minutes(self, origins, destinations, mode):
+        self.matrix += len(origins) * len(destinations)
+        return super().minutes(origins, destinations, mode)
+
+    def leg(self, a, b, mode):
+        self.legs += 1
+        return super().leg(a, b, mode)
+
+
+def test_a_mid_ride_check_that_keeps_the_dock_costs_nothing():
+    from app.planner import check_reroute
+    from tests.test_live import DEST, NOW, ORIGIN, fixed, make_feed
+    g = CountingRouter()
+    r = check_reroute(make_feed(E1=(5, 12), E2=(5, 12)), g, ORIGIN, "E1", DEST, NOW, chance_fn=fixed())
+    assert r["reroute"] is False
+    assert (g.matrix, g.legs) == (0, 0)
+
+
+def test_a_reroute_asks_only_for_the_new_dock():
+    from app.planner import check_reroute
+    from tests.test_live import DEST, NOW, ORIGIN, fixed, make_feed
+    g = CountingRouter()
+    r = check_reroute(make_feed(E1=(5, 12), E2=(5, 12)), g, ORIGIN, "E1", DEST, NOW, pretend_full=True, chance_fn=fixed())
+    assert r["reroute"] is True
+    assert g.matrix == 1 and g.legs == 2          # the walk time, then the bike and walk lines

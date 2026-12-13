@@ -185,8 +185,11 @@ def _rate_starts(feed, starts, walk: list[float], ends, now, bike_fn) -> _Starts
 
 def _dock_json(s: Station, feed: LiveFeed, **extra) -> dict:
     st = feed.status[s.station_id]
+    unlock = ({"ios": s.unlock_ios, "android": s.unlock_android}
+              if s.unlock_ios or s.unlock_android else None)
     return {"station_id": s.station_id, "name": s.name, "lat": s.lat, "lon": s.lon,
-            "bikes": st.bikes, "ebikes": st.ebikes, "docks": st.docks, "capacity": s.capacity, **extra}
+            "bikes": st.bikes, "ebikes": st.ebikes, "docks": st.docks, "capacity": s.capacity,
+            "docks_disabled": st.docks_disabled, "bikes_disabled": st.bikes_disabled, "unlock": unlock, **extra}
 
 
 def ride_fee(bike_minutes: float) -> dict | None:
@@ -438,8 +441,12 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
         return {"reroute": False, "station_id": station_id, "docks_now": None if st is None else st.docks,
                 "warning": (forced or "") + " No other dock nearby yet; keep going."}
     pts = [(e.lat, e.lon) for e in ends]
-    ride = router.minutes([position], pts, "BICYCLE")[0]
-    walk = [row[0] for row in router.minutes(pts, [destination], "WALK")]
+    # Docks are compared with the free estimate: they all sit near the destination, so its errors mostly
+    # cancel, and the chance of room decides more than a minute either way. Google is asked only for the
+    # dock the rider is switched to (_reroute_json), so a check that keeps the dock costs nothing.
+    line = StraightLineRouter()
+    ride = line.minutes([position], pts, "BICYCLE")[0]
+    walk = [row[0] for row in line.minutes(pts, [destination], "WALK")]
     rated = _rate(feed, ends, [ride], walk, _between(ends), [0.0], now, chance_fn)[0]
 
     keep = {"reroute": False, "station_id": station_id, "docks_now": None if st is None else st.docks}
@@ -456,7 +463,7 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
                       if cur.expected - o.expected >= REROUTE_MARGIN_MIN and _shown(o.est.chance) >= mine]
         if not better and _under(cur.est.chance, VERY_LOW):
             skip = set(exclude) | {o.station.station_id for o in rated}
-            sure = _sure_dock(feed, router, position, destination, skip, 0.0, now, chance_fn)
+            sure = _sure_dock(feed, line, position, destination, skip, 0.0, now, chance_fn)
             if sure is None:
                 return {**keep, "warning": f"Your dock dropped to a {model_v5.label(cur.est.chance)} chance of "
                                            f"room. No other dock nearby; keep going."}
@@ -488,6 +495,8 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
 def _reroute_json(new: _End, reason: str, feed: LiveFeed, router, position: Point, destination: Point) -> dict:
     """A new drop-off dock with its bike and walk legs (the body of a reroute)."""
     pt = (new.station.lat, new.station.lon)
+    walk = router.minutes([pt], [destination], "WALK")[0][0]
+    new = replace(new, walk=walk, expected=new.expected + walk - new.walk)
     bike_leg, new = _bike_leg(router, position, pt, new)
     return {
         "reason": reason,

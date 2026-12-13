@@ -121,7 +121,8 @@ class World:
         return {"last_updated": self.now, "data": {"stations": [
             {"station_id": sid, "num_bikes_available": s["bikes"], "num_ebikes_available": 0,
              "num_docks_available": s["docks"], "is_installed": 1, "is_renting": int(s["renting"]),
-             "is_returning": int(s["returning"]), "last_reported": self.now}
+             "is_returning": int(s["returning"]), "last_reported": self.now,
+             "num_docks_disabled": s.get("docks_disabled", 0), "num_bikes_disabled": s.get("bikes_disabled", 0)}
             for sid, s in self.status.items() if sid not in self.gone]}}
 
     def advance(self, minutes: float) -> None:

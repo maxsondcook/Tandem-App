@@ -41,6 +41,44 @@ PHOTON_URL = "https://photon.komoot.io/api/"
 NYC_CENTER = (40.7484, -73.9857)
 STATE_ABBR = {"New York": "NY", "New Jersey": "NJ", "Connecticut": "CT"}
 
+# Google answers are kept and reused: walking and biking times don't change with traffic, and the same
+# dock pairs come up again and again (every plan, every mid-ride check). Points are rounded to 4 decimals
+# (about 10 m). Kept in memory, so a restart or redeploy starts empty.
+CACHE_TTL_S = 7 * 24 * 3600
+CACHE_MAX = 200_000
+_cache_lock = threading.Lock()
+_minutes_cache: dict[tuple, tuple[float, float]] = {}    # (mode, a, b) -> (saved at, minutes)
+_routes_cache: dict[tuple, tuple[float, list]] = {}      # (mode, a, b, alternatives, via) -> (saved at, routes)
+
+
+def _ck(p: Point | None):
+    return None if p is None else (round(p[0], 4), round(p[1], 4))
+
+
+def _cache_get(cache: dict, key):
+    with _cache_lock:
+        hit = cache.get(key)
+        if hit is None:
+            return None
+        if time.time() - hit[0] > CACHE_TTL_S:
+            del cache[key]
+            return None
+        return hit[1]
+
+
+def _cache_put(cache: dict, key, value) -> None:
+    with _cache_lock:
+        if len(cache) >= CACHE_MAX:              # drop the oldest tenth (dicts keep insertion order)
+            for k in list(cache)[: CACHE_MAX // 10]:
+                del cache[k]
+        cache[key] = (time.time(), value)
+
+
+def clear_cache() -> None:  # for tests
+    with _cache_lock:
+        _minutes_cache.clear()
+        _routes_cache.clear()
+
 
 def meters_between(a: Point, b: Point) -> float:
     """Straight-line (haversine) distance in meters."""
@@ -95,10 +133,24 @@ class GoogleRouter:
         result = self.fallback.minutes(origins, destinations, mode)
         if not origins or not destinations:
             return result
-        if not budget.spend("route_matrix", len(origins) * len(destinations)):
+        key = lambda i, j: (mode, _ck(origins[i]), _ck(destinations[j]))
+        missing = []
+        for i in range(len(origins)):
+            for j in range(len(destinations)):
+                hit = _cache_get(_minutes_cache, key(i, j))
+                if hit is None:
+                    missing.append((i, j))
+                else:
+                    result[i][j] = hit
+        if not missing:
+            return result
+        # Ask Google only for the rows and columns that still have a gap.
+        rows = sorted({i for i, _ in missing})
+        cols = sorted({j for _, j in missing})
+        if not budget.spend("route_matrix", len(rows) * len(cols)):
             return result                          # over today's Google budget: use estimates
         wp = lambda p: {"waypoint": {"location": {"latLng": {"latitude": p[0], "longitude": p[1]}}}}
-        body = {"origins": [wp(o) for o in origins], "destinations": [wp(d) for d in destinations],
+        body = {"origins": [wp(origins[i]) for i in rows], "destinations": [wp(destinations[j]) for j in cols],
                 "travelMode": mode}
         req = urllib.request.Request(
             ROUTES_URL, data=json.dumps(body).encode(), method="POST",
@@ -112,23 +164,34 @@ class GoogleRouter:
             return result
         for el in elements:
             if el.get("condition") == "ROUTE_EXISTS" and "duration" in el:
-                result[el.get("originIndex", 0)][el.get("destinationIndex", 0)] = \
-                    float(el["duration"].rstrip("s")) / 60
+                i, j = rows[el.get("originIndex", 0)], cols[el.get("destinationIndex", 0)]
+                result[i][j] = float(el["duration"].rstrip("s")) / 60
+                _cache_put(_minutes_cache, key(i, j), result[i][j])
         return result
 
     def leg(self, a: Point, b: Point, mode: str) -> dict:
         """Street-following line + turn-by-turn steps for one leg (straight line if Google fails)."""
-        if not budget.spend("routes"):
-            return self.fallback.leg(a, b, mode)
-        routes = self._compute(a, b, mode)
+        routes = self._routes(a, b, mode)
         return {k: routes[0][k] for k in ("path", "steps")} if routes else self.fallback.leg(a, b, mode)
 
     def bike_routes(self, a: Point, b: Point, via: Point | None = None) -> list[dict] | None:
         """Bike routes from a to b for route options (app/route_options.py): up to 3 alternatives, or
         one route through `via`. Each is {path, steps, minutes}. None when over budget or Google fails."""
+        return self._routes(a, b, "BICYCLE", alternatives=via is None, via=via) or None
+
+    def _routes(self, a: Point, b: Point, mode: str, alternatives: bool = False,
+                via: Point | None = None) -> list[dict]:
+        """_compute, reusing a saved answer; [] when over budget or Google fails (neither is saved)."""
+        key = (mode, _ck(a), _ck(b), alternatives, _ck(via))
+        hit = _cache_get(_routes_cache, key)
+        if hit is not None:
+            return hit
         if not budget.spend("routes"):
-            return None
-        return self._compute(a, b, "BICYCLE", alternatives=via is None, via=via) or None
+            return []
+        routes = self._compute(a, b, mode, alternatives=alternatives, via=via)
+        if routes:
+            _cache_put(_routes_cache, key, routes)
+        return routes
 
     def _compute(self, a: Point, b: Point, mode: str, alternatives: bool = False,
                  via: Point | None = None) -> list[dict]:

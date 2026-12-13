@@ -82,6 +82,26 @@ def test_plan_picks_nearest_start_with_bikes_and_fastest_sure_end():
     assert plan["total_minutes"] > 0 and plan["expected_minutes"] == pytest.approx(plan["total_minutes"], abs=0.1)
 
 
+def test_plan_carries_citi_bikes_unlock_link_for_the_pickup_dock():
+    # Citi Bike's feed lists a "rent here" link per station (GBFS rental_uris); the plan passes it on.
+    link = "https://bkn.lft.to/lastmile_qr_scan"
+    info = {"data": {"stations": [
+        {**s, "rental_uris": {"ios": link, "android": link}} if s["station_id"] == "S1" else s
+        for s in INFO["data"]["stations"]]}}
+    f = make_feed(S1=(3, 5), S2=(3, 5), E1=(5, 12), E2=(5, 12))
+    f.stations = parse_information(info)
+    plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW, chance_fn=fixed(), bike_fn=fixed())
+    assert plan["start_dock"]["unlock"] == {"ios": link, "android": link}
+    assert plan["end_dock"]["unlock"] is None              # no link in the feed -> no button
+
+
+def test_unlock_links_must_be_https():
+    info = {"data": {"stations": [{"station_id": "X", "name": "X", "lat": 40.7, "lon": -74.0, "capacity": 10,
+                                   "rental_uris": {"ios": "javascript:alert(1)", "android": "http://x.test"}}]}}
+    st = parse_information(info)["X"]
+    assert st.unlock_ios is None and st.unlock_android is None
+
+
 def test_plan_skips_start_dock_without_bikes():
     f = make_feed(S1=(0, 20), S2=(3, 5), E1=(5, 12))
     plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST, NOW, chance_fn=fixed(), bike_fn=fixed())
@@ -509,3 +529,19 @@ def test_reroute_warns_with_the_percent_only_when_nothing_else():
     assert r["warning"] == "Your dock dropped to a 20% chance of room. No other dock nearby; keep going."
     r = check_reroute(f, StraightLineRouter(), ORIGIN, "E1", DEST, NOW, chance_fn=fixed(E1=0.25))
     assert "warning" not in r            # 25% is not very low
+
+
+def test_broken_docks_and_bikes_reach_the_plan():
+    """Citi Bike's out-of-service counts are kept and sent with each dock; missing fields count as 0."""
+    f = make_feed(S1=(5, 5), S2=(5, 5), E1=(5, 5), E2=(5, 5))
+    payload = status(S1=(2, 5), S2=(5, 5), E1=(5, 5), E2=(5, 5))
+    for s in payload["data"]["stations"]:
+        if s["station_id"] == "E1":
+            s["num_docks_disabled"] = 3
+        if s["station_id"] == "S1":
+            s["num_bikes_disabled"] = 4
+    f.apply_status(payload, NOW)
+    assert f.status["E1"].docks_disabled == 3 and f.status["E2"].docks_disabled == 0
+    plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST)
+    assert plan["end_dock"]["station_id"] == "E1" and plan["end_dock"]["docks_disabled"] == 3
+    assert plan["start_dock"]["station_id"] == "S1" and plan["start_dock"]["bikes_disabled"] == 4

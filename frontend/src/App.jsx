@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, CloudSun, CornerDownRight, ExternalLink,
-  Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, Plus, RefreshCw,
+  Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, LockOpen, MapPin, MapPinOff, Mic, Navigation2, Plus, RefreshCw,
   Repeat2, SlidersHorizontal, SquareParking, Trash2, TrendingDown, TriangleAlert, Umbrella, Volume2, VolumeX, Wrench, X,
 } from "lucide-react";
 import { drawRoute, mapAvailable, mapReady, moveTracker, refreshMapTheme, removeTracker } from "./map.js";
@@ -532,6 +532,29 @@ function whyThisDock(docks, suggestedId) {
 }
 
 // The pick-up dock's % chance that a bike is still there when the rider walks up, and its backup.
+// Citi Bike's own link for this dock (from its feed), for the rider's phone. Tandem can't unlock bikes
+// itself, so this opens the Citi Bike app on its QR scanner. Null when the feed gives no link.
+function unlockHref(dock) {
+  const u = dock?.unlock;
+  if (!u) return null;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  return (ios ? u.ios || u.android : u.android || u.ios) || null;
+}
+
+// "Unlock in Citi Bike": opens in a new tab so Tandem (and the trip) stays open behind it.
+function UnlockLink({ dock, id, compact }) {
+  const href = unlockHref(dock);
+  if (!href) return null;
+  return (
+    <a id={id} className={`unlock${compact ? " unlock-compact" : ""}`} href={href} target="_blank" rel="noopener noreferrer">
+      <LockOpen size={compact ? 15 : 19} aria-hidden="true" />
+      Unlock in Citi Bike
+      <ExternalLink size={compact ? 13 : 15} aria-hidden="true" className="unlock-out" />
+    </a>
+  );
+}
+
 function StartChance({ dock }) {
   if (dock.chance_bike == null) return null;
   return (
@@ -2182,6 +2205,7 @@ export default function App() {
                       <div className="sheet-sub">{nearDock === "pick" ? "Did you get a bike?" : "Is there room to dock?"}</div>
                     </div>
                   </div>
+                  {nearDock === "pick" ? <UnlockLink dock={plan?.start_dock} id="unlock-at-dock" /> : null}
                   <div className="sheet-actions">
                     <button type="button" className="ok" onClick={dockDone}>
                       <Check size={19} aria-hidden="true" />
@@ -2209,6 +2233,7 @@ export default function App() {
                     turns={route[0]?.steps}
                   >
                     <StartChance dock={plan.start_dock} />
+                    <UnlockLink dock={plan.start_dock} id="unlock-step" compact />
                   </Step>
                   <Step mode="BICYCLE" verb={`Bike ${mins(end.bike_minutes)} to`} place={end.name} turns={route[1]?.steps}>
                     <RoadNotes leg={route[1]} />

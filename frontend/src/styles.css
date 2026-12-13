@@ -998,6 +998,21 @@ label.ro-row { cursor: pointer; }
 #at-dock button:active { transform: scale(0.98); }
 #at-dock .ok { border: 0; background: var(--btn); color: var(--btn-ink); }
 #at-dock .bad { border: 1.5px solid var(--line-2); background: var(--surface); color: var(--ink); }
+
+/* "Unlock in Citi Bike": a hand-off to Citi Bike's app (its QR scanner), opened in a new tab */
+.unlock {
+  display: flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none;
+  color: var(--btn-ink); background: var(--btn); font-weight: 600; letter-spacing: -0.01em;
+  transition: transform 0.15s var(--ease), background-color 0.18s var(--ease);
+}
+.unlock:hover { background: var(--btn-hover); }
+.unlock:active { transform: scale(0.98); }
+.unlock:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.unlock .unlock-out { opacity: 0.7; }
+#unlock-at-dock { min-height: 54px; margin-bottom: 10px; border-radius: 16px; font-size: 16px; }
+.unlock-compact {
+  display: inline-flex; margin-top: 10px; min-height: 36px; padding: 0 14px; border-radius: 999px; font-size: 13.5px;
+}
 .has-sheet .panel { padding-bottom: 200px; }
 
 @media (min-width: 960px) {

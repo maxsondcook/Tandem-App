@@ -136,6 +136,14 @@ rider is sent to that kind of dock too instead of another likely-full one.
 | POST | `/api/reroute-start` | `{position, station_id, destination, exclude?}` → the rider tapped "No bike": a new plan from where they stand (new pick-up dock, walk to it, best drop-off). With `walking: true` it is the check every 30 s on the walk to the dock: `{reroute: false, chance_bike}` or the same new plan |
 | POST | `/api/end-route` | `{start, station_id, destination}` → bike + walk legs to a drop-off dock the rider picked |
 | POST | `/api/walk-route` | `{origin, destination}` → the "just walk" leg |
+| POST | `/api/share` | Share my ETA: the route, docks and arrival time → `{id, key, path}`. The link is `/s/<id>`; only the rider's page has the key |
+| POST | `/api/share/<id>/position` | `{key, lat, lon, …}` → moves the rider's dot and updates the arrival time |
+| POST | `/api/share/<id>/end` | `{key}` → the rider tapped Stop; the link ends now |
+| GET | `/api/share/<id>` | What a friend's page shows (no key, no start address). 404 once the link has ended |
+| GET | `/s/<id>` | A friend's page for a shared ride |
+
+Shared rides live in memory only and end when the rider arrives (+30 min), stops, goes quiet for 20 min, or after
+3 hours (docs/prd-share-eta.md).
 
 `/api/plan`, `/api/reroute`, `/api/reroute-start` and `/api/end-route` also take
 `route_options: {avoid_cobblestone: true|false, prefer: "fastest"|"safer"}` (missing = the defaults; anything

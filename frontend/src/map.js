@@ -160,7 +160,8 @@ function forgetIfMoved(el) {
   tracker = null;
 }
 
-export async function drawRoute(el, dots, legs, { fit = true } = {}) {
+// also: more [lat, lon] points the first fit should include (the shared-ride page fits the rider in too).
+export async function drawRoute(el, dots, legs, { fit = true, also = [] } = {}) {
   await mapReady();
   if (!el || !mapKind) return;
   forgetIfMoved(el);
@@ -207,6 +208,7 @@ export async function drawRoute(el, dots, legs, { fit = true } = {}) {
       bounds.extend(position);
       drawn.push(new g.Marker({ position, map, title, zIndex: 10, icon: googlePin(kind, c) }));
     }
+    for (const [lat, lng] of also) bounds.extend({ lat, lng });
     if (fit) map.fitBounds(bounds, 48);
   } else if (mapKind === "leaflet") {
     const L = window.L;
@@ -252,7 +254,11 @@ export async function drawRoute(el, dots, legs, { fit = true } = {}) {
       }).bindTooltip(title, { className: "tt", direction: "top", offset: [0, -size / 2 - 2] }).addTo(drawn);
     }
     map.invalidateSize();
-    if (fit) map.fitBounds(L.featureGroup(drawn.getLayers()).getBounds(), { padding: [48, 48] });
+    if (fit) {
+      const bounds = L.featureGroup(drawn.getLayers()).getBounds();
+      for (const p of also) bounds.extend(p);
+      map.fitBounds(bounds, { padding: [48, 48] });
+    }
   }
 }
 

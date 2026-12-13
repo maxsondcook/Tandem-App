@@ -193,6 +193,7 @@ export function PlanSkeleton() {
           <span className="sk sk-seg" style={{ flexGrow: 5 }} />
           <span className="sk sk-seg" style={{ flexGrow: 1 }} />
         </div>
+        <div className="trip-save"><span className="sk sk-btn" /></div>
       </div>
       <div className="sk sk-map" />
       <div className="card itinerary">

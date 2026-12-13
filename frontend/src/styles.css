@@ -511,6 +511,151 @@ label.ro-row { cursor: pointer; }
 }
 #go { width: 100%; }
 
+/* ---------- Saved trips + plan ahead (docs/prd-saved-trips.md) ---------- */
+
+.planner { display: grid; gap: 14px; min-width: 0; }
+
+/* "Your trips": a row of cards, one tap plans the trip. Scrolls sideways past what fits. */
+#trips { display: grid; gap: 8px; min-width: 0; }
+.trips-head { display: flex; align-items: center; justify-content: space-between; min-height: 30px; margin: 0 0 0 2px; }
+.trips-title {
+  font-size: 11.5px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink);
+}
+.trips-edit {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px;
+  border: 0; border-radius: 9px; background: transparent; font-size: 13px; font-weight: 600; color: var(--ink);
+  transition: background-color 0.18s var(--ease);
+}
+.trips-edit:hover { background: var(--surface-3); }
+.trips-edit[aria-pressed="true"] { background: var(--btn); color: var(--btn-ink); }
+
+.trips-list {
+  display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory; scroll-padding-inline: 2px; scrollbar-width: none;
+  /* room for the remove badges and focus rings, which a scrolling row would otherwise clip */
+  margin: -9px -9px -8px -2px; padding: 9px 9px 8px 2px;
+}
+.trips-list::-webkit-scrollbar { display: none; }
+/* two cards across; with three or more, the third peeks in so the row reads as scrollable */
+.trip-item { position: relative; flex: 0 0 calc((100% - 8px) / 2); min-width: 0; scroll-snap-align: start; }
+.trips-list.many .trip-item { flex-basis: calc((100% - 16px) / 2.25); }
+.trip {
+  display: grid; grid-template-columns: 30px minmax(0, 1fr); grid-template-rows: auto auto;
+  column-gap: 10px; row-gap: 1px; align-items: center;
+  width: 100%; min-height: 60px; padding: 10px 14px 10px 10px; text-align: left;
+  border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface);
+  box-shadow: var(--shadow-1); color: var(--ink);
+  transition: border-color 0.18s var(--ease), background-color 0.18s var(--ease), transform 0.18s var(--ease);
+}
+.trip:hover:not(:disabled) { border-color: var(--line-2); background: var(--surface-2); }
+.trip:active:not(:disabled) { transform: scale(0.98); }
+.trip:focus-visible { outline: 2.5px solid var(--accent); outline-offset: 2px; }
+.trip:disabled { cursor: default; }
+#trips:not(.editing) .trip:disabled:not([aria-busy="true"]) { opacity: 0.5; }
+.trip[aria-busy="true"] { animation: sk-pulse 1.2s ease-in-out infinite; }
+.trip-icon {
+  grid-row: span 2; display: grid; place-items: center; width: 30px; height: 30px;
+  border-radius: 10px; background: var(--surface-3);
+}
+.trip-name, .trip-ends { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trip-name { font-size: 14.5px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.25; }
+.trip-ends { font-size: 12.5px; font-weight: 400; line-height: 1.3; }
+.trip-remove {
+  position: absolute; top: -7px; right: -7px; z-index: 1;
+  display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  border: 2px solid var(--bg); border-radius: 50%; background: var(--btn); color: var(--btn-ink);
+  animation: pop-in 0.16s var(--ease-out);
+  transition: transform 0.18s var(--spring);
+}
+.trip-remove:hover { transform: scale(1.12); }
+.trip-remove:focus-visible { outline: 2.5px solid var(--accent); outline-offset: 1px; }
+
+/* "Removed Commute. Undo": a toast under the header, so nothing on the page moves when it comes and goes */
+.trip-note {
+  position: fixed; z-index: 100; top: calc(var(--header-h) + 12px); left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 14px; max-width: calc(100vw - 32px); min-height: 44px;
+  margin: 0; padding: 6px 6px 6px 18px; border-radius: var(--r-pill);
+  background: var(--btn); color: var(--btn-ink); font-size: 14px; font-weight: 500;
+  box-shadow: var(--shadow-3); animation: toast-in 0.22s var(--ease-out);
+}
+.trip-note > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trip-note:not(:has(.trip-undo)) { padding-right: 18px; }
+.trip-undo {
+  flex: none; min-height: 32px; padding: 0 14px; border: 0; border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--btn-ink) 16%, transparent); color: var(--btn-ink);
+  font-size: 14px; font-weight: 600; transition: background-color 0.18s var(--ease);
+}
+.trip-undo:hover { background: color-mix(in srgb, var(--btn-ink) 26%, transparent); }
+.trip-undo:focus-visible { outline: 2.5px solid var(--btn-ink); outline-offset: 2px; }
+@media (min-width: 960px) { .trip-note { left: calc(var(--panel-w) / 2); } }
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, -6px) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+
+/* "Leave": now, or 10 / 20 / 30 minutes from now */
+.leave-row {
+  display: grid; grid-template-columns: 16px auto minmax(0, 1fr); align-items: center; gap: 10px;
+  min-height: 52px; margin: 2px 0 0; padding: 6px 6px 6px 12px; border-top: 1px solid var(--line);
+}
+.leave-label { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+.leave-choices { justify-self: end; }
+.leave-choices button { padding: 0 11px; font-variant-numeric: tabular-nums; }
+.leave-choices button:focus-visible { outline: 2.5px solid var(--accent); outline-offset: 1px; }
+.leave-row + #route-options { margin-top: 0; }
+
+/* On a plan for later: when the rider leaves, and that the % are for then */
+.leave-at {
+  display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; align-items: start; margin: 0;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface-2);
+  font-size: 13.5px; line-height: 1.45; color: var(--ink);
+}
+.leave-at > svg {
+  box-sizing: content-box; width: 16px; height: 16px; padding: 7px; margin-top: -3px;
+  border-radius: 50%; background: var(--surface-3);
+}
+.leave-at strong { display: block; font-weight: 600; }
+
+/* The bottom of the plan summary: Save trip / Saved as … / name it */
+.trip-save {
+  display: flex; align-items: center; gap: 12px; min-height: 49px;
+  margin: 0 -2px -2px; padding: 11px 2px 0; border-top: 1px solid var(--line);
+}
+.trip-save-open {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 14px 0 12px;
+  border: 1px solid var(--line-2); border-radius: 11px; background: var(--surface);
+  font-size: 14px; font-weight: 600; color: var(--ink);
+  transition: background-color 0.18s var(--ease), border-color 0.18s var(--ease), transform 0.18s var(--ease);
+}
+.trip-save-open:hover { background: var(--surface-2); border-color: var(--ink); }
+.trip-save-open:active { transform: scale(0.98); }
+.trip-save-hint { margin-left: auto; font-size: 12.5px; color: var(--ink); text-align: right; }
+.trip-saved { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; font-size: 14px; }
+.trip-saved strong { font-weight: 600; }
+.trip-save.trip-save-form { display: grid; gap: 8px; align-items: stretch; }
+.trip-save-label {
+  font-size: 11.5px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink);
+}
+.trip-save-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto 38px; gap: 6px; align-items: center; }
+.trip-save-fields input {
+  width: 100%; min-width: 0; height: 40px; padding: 0 12px;
+  border: 1px solid var(--line-2); border-radius: 11px; outline: none; background: var(--surface);
+  font-size: 15px; font-weight: 500; color: var(--ink);
+  transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+.trip-save-fields input:focus { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.trip-save-fields .btn-sm { min-height: 40px; }
+.trip-save-fields .icon-btn { width: 38px; height: 38px; }
+.trip-save-note { margin: 0 2px; font-size: 12.5px; line-height: 1.4; color: var(--ink); }
+
+.sk-btn { width: 116px; height: 38px; border-radius: 11px; }
+
+@media (max-width: 400px) {
+  .leave-row { gap: 8px; padding-left: 10px; }
+  .leave-choices button { padding: 0 8px; font-size: 13px; }
+  .trip-save-hint { display: none; }
+}
+
 /* Address suggestions */
 .ac { position: relative; display: grid; min-width: 0; }
 .ac-list {

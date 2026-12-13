@@ -32,6 +32,11 @@ dock over a faster, less sure one must not be moved back for time alone). They a
     shown) is at least theirs -> the best such dock.
 The margin keeps the suggestion from flipping between two docks that are equally sure.
 
+Plan ahead (A20): a rider can plan a trip they will start up to MAX_LEAVE_IN_MIN minutes from now. Every
+% then counts from the moment they would reach the dock if they left that much later; the docks' counts
+and trends are still the ones in the feed now, which is all the model ever uses. Later than an hour out
+the model has nothing to go on, so the planner doesn't offer it.
+
 Very low docks (user, 2026-12-05: warn only when the dock is very low and there is no other option, tell
 the rider before the ride if possible, always try to give alternatives). "Very low" is under VERY_LOW.
   * plan: when every nearby drop-off dock is very low, look further out (SURE_SEARCH_DOCKS docks, at most
@@ -66,6 +71,8 @@ AT_RISK = 0.5                # every candidate under this chance -> warn the rid
 VERY_LOW = 0.25              # a dock under this chance -> look further out for a surer one (user, 2026-12-05)
 SURE_SEARCH_DOCKS = 10       # how many docks nearest the destination that search looks at
 SURE_MAX_WALK_MIN = 15.0     # ...and the longest walk from such a dock to the destination
+MAX_LEAVE_IN_MIN = 30        # plan ahead: leave up to this many minutes from now. The model is trained
+                             # 5-60 minutes ahead, so this keeps most drop-off times inside that range
 
 # Citi Bike classic-bike ride time and overage, from citibikenyc.com/pricing (read 2026-12-05).
 # No hard cutoff: every minute past the included time is charged. Single ride and day pass share 30 min.
@@ -178,9 +185,11 @@ def _rate_starts(feed, starts, walk: list[float], ends, now, bike_fn) -> _Starts
 
 def _dock_json(s: Station, feed: LiveFeed, **extra) -> dict:
     st = feed.status[s.station_id]
+    unlock = ({"ios": s.unlock_ios, "android": s.unlock_android}
+              if s.unlock_ios or s.unlock_android else None)
     return {"station_id": s.station_id, "name": s.name, "lat": s.lat, "lon": s.lon,
             "bikes": st.bikes, "ebikes": st.ebikes, "docks": st.docks, "capacity": s.capacity,
-            "docks_disabled": st.docks_disabled, "bikes_disabled": st.bikes_disabled, **extra}
+            "docks_disabled": st.docks_disabled, "bikes_disabled": st.bikes_disabled, "unlock": unlock, **extra}
 
 
 def ride_fee(bike_minutes: float) -> dict | None:
@@ -291,12 +300,16 @@ def _sure_dock(feed: LiveFeed, router, here: Point, destination: Point, skip, be
 
 def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: float | None = None,
               chance_fn: ChanceFn = model_v5.chances, bike_fn: ChanceFn = model_v5.bike_chances,
-              exclude=frozenset(), start_id: str | None = None, end_id: str | None = None) -> dict:
+              exclude=frozenset(), start_id: str | None = None, end_id: str | None = None,
+              leave_in: float = 0.0) -> dict:
     """exclude: station ids the rider reported (no bike / full) this ride; never picked again.
     start_id: score only this pick-up dock (the one the rider is walking to); the others stay backups.
     end_id: keep this drop-off dock (the one the rider picked), if it still takes bikes; the others
-    stay backups. Ignored when it is reported, missing or not taking returns."""
+    stay backups. Ignored when it is reported, missing or not taking returns.
+    leave_in: minutes from now the rider will set off (plan ahead); every % is for that later trip."""
     now = now or time.time()
+    if leave_in:
+        chance_fn, bike_fn = _later(chance_fn, leave_in), _later(bike_fn, leave_in)
     starts = _nearest(feed, origin, lambda st: st.is_renting and st.bikes > 0, START_CANDIDATES, exclude)
     if start_id is not None and start_id not in [s.station_id for s in starts]:
         if start_id not in feed.stations:
@@ -363,7 +376,15 @@ def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: fl
         "just_walk": just_walk(walk_only, expected),
         "router": router.name,
         "feed_age_seconds": None if feed.updated_at is None else round(now - feed.updated_at),
+        "leave_in_minutes": leave_in,
     }
+
+
+def _later(fn: ChanceFn, lead: float) -> ChanceFn:
+    """The same estimate for a rider who sets off `lead` minutes from now."""
+    def later(feed, stations, minutes, now):
+        return fn(feed, stations, [lead + m for m in minutes], now)
+    return later
 
 
 def just_walk(walk_minutes: float, expected_minutes: float) -> dict | None:
@@ -420,8 +441,12 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
         return {"reroute": False, "station_id": station_id, "docks_now": None if st is None else st.docks,
                 "warning": (forced or "") + " No other dock nearby yet; keep going."}
     pts = [(e.lat, e.lon) for e in ends]
-    ride = router.minutes([position], pts, "BICYCLE")[0]
-    walk = [row[0] for row in router.minutes(pts, [destination], "WALK")]
+    # Docks are compared with the free estimate: they all sit near the destination, so its errors mostly
+    # cancel, and the chance of room decides more than a minute either way. Google is asked only for the
+    # dock the rider is switched to (_reroute_json), so a check that keeps the dock costs nothing.
+    line = StraightLineRouter()
+    ride = line.minutes([position], pts, "BICYCLE")[0]
+    walk = [row[0] for row in line.minutes(pts, [destination], "WALK")]
     rated = _rate(feed, ends, [ride], walk, _between(ends), [0.0], now, chance_fn)[0]
 
     keep = {"reroute": False, "station_id": station_id, "docks_now": None if st is None else st.docks}
@@ -438,7 +463,7 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
                       if cur.expected - o.expected >= REROUTE_MARGIN_MIN and _shown(o.est.chance) >= mine]
         if not better and _under(cur.est.chance, VERY_LOW):
             skip = set(exclude) | {o.station.station_id for o in rated}
-            sure = _sure_dock(feed, router, position, destination, skip, 0.0, now, chance_fn)
+            sure = _sure_dock(feed, line, position, destination, skip, 0.0, now, chance_fn)
             if sure is None:
                 return {**keep, "warning": f"Your dock dropped to a {model_v5.label(cur.est.chance)} chance of "
                                            f"room. No other dock nearby; keep going."}
@@ -470,6 +495,8 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
 def _reroute_json(new: _End, reason: str, feed: LiveFeed, router, position: Point, destination: Point) -> dict:
     """A new drop-off dock with its bike and walk legs (the body of a reroute)."""
     pt = (new.station.lat, new.station.lon)
+    walk = router.minutes([pt], [destination], "WALK")[0][0]
+    new = replace(new, walk=walk, expected=new.expected + walk - new.walk)
     bike_leg, new = _bike_leg(router, position, pt, new)
     return {
         "reason": reason,

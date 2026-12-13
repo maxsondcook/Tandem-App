@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, CloudSun, CornerDownRight, ExternalLink,
-  Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, MapPin, MapPinOff, Mic, Navigation2, Plus, RefreshCw,
-  Repeat2, SlidersHorizontal, SquareParking, Trash2, TrendingDown, TriangleAlert, Umbrella, Volume2, VolumeX, Wrench, X,
+  ArrowRight, ArrowUpDown, Bike, Check, ChevronDown, CircleDollarSign, Clock3, CloudSun, CornerDownRight, ExternalLink,
+  Flag, Footprints, House, Info, LoaderCircle, LocateFixed, Lock, LockOpen, MapPin, MapPinOff, Mic, Navigation2, Plus, RefreshCw,
+  Repeat2, Send, Share2, SlidersHorizontal, SquareParking, Trash2, TrendingDown, TriangleAlert, Umbrella, Volume2, VolumeX,
+  Wrench, X,
 } from "lucide-react";
 import { drawRoute, mapAvailable, mapReady, moveTracker, refreshMapTheme, removeTracker } from "./map.js";
 import { listenForThemeShortcut } from "./theme.js";
 import { BrandMark, ChanceRing, humanAge, Intro, JourneyBar, ManeuverIcon, PlanSkeleton, Time } from "./ui.jsx";
 import { applyTranscript, recognitionConstructor, speak, speechRecognitionSupported } from "./speech.js";
+import {
+  atClock, endBody, endPick, LeaveWhen, loadTrips, SaveTrip, storableEnd, storeTrips, touched, TripsRow, withTrip,
+} from "./trips.jsx";
 import { createGuide, notePosition, routeRerouteLine, routeStartLine } from "./guidance.js";
+import { createShare, endShare, loadShare, offerLink, routeUpdate, sendPosition, shareUrl } from "./share.js";
 
 const clock = (minutesFromNow) =>
   new Date(Date.now() + minutesFromNow * 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -248,7 +253,8 @@ function AddressField({ id, value, onValue, pickedRef, required, placeholder, cl
       const first = p.address.split(",")[0].toLowerCase();
       const sameName = first === it.label.toLowerCase() || /^\d/.test(it.label);
       onValue(sameName ? p.address : `${it.label}, ${p.address}`);
-      pickedRef.current = { lat: p.lat, lon: p.lon, label: it.label };
+      // gid: Google's place ID, kept so a saved trip stores the ID and not Google's coordinates.
+      pickedRef.current = { lat: p.lat, lon: p.lon, label: it.label, gid: it.place_id };
     } catch { /* keep the place ID; /api/plan can still resolve it */ }
   }
 
@@ -532,6 +538,29 @@ function whyThisDock(docks, suggestedId) {
 }
 
 // The pick-up dock's % chance that a bike is still there when the rider walks up, and its backup.
+// Citi Bike's own link for this dock (from its feed), for the rider's phone. Tandem can't unlock bikes
+// itself, so this opens the Citi Bike app on its QR scanner. Null when the feed gives no link.
+function unlockHref(dock) {
+  const u = dock?.unlock;
+  if (!u) return null;
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  return (ios ? u.ios || u.android : u.android || u.ios) || null;
+}
+
+// "Unlock in Citi Bike": opens in a new tab so Tandem (and the trip) stays open behind it.
+function UnlockLink({ dock, id, compact }) {
+  const href = unlockHref(dock);
+  if (!href) return null;
+  return (
+    <a id={id} className={`unlock${compact ? " unlock-compact" : ""}`} href={href} target="_blank" rel="noopener noreferrer">
+      <LockOpen size={compact ? 15 : 19} aria-hidden="true" />
+      Unlock in Citi Bike
+      <ExternalLink size={compact ? 13 : 15} aria-hidden="true" className="unlock-out" />
+    </a>
+  );
+}
+
 function StartChance({ dock }) {
   if (dock.chance_bike == null) return null;
   return (
@@ -588,7 +617,7 @@ function WeatherNote({ weather }) {
 }
 
 // The drop-off docks the planner rated, best expected time first; the suggested one is pre-selected.
-function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPick }) {
+function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPick, arrive = clock }) {
   const why = whyThisDock(docks, suggestedId);
   // Nearby docks share neighbours, so the area note is shown once, for the dock the rider has chosen.
   const chosenTrend = docks.find((d) => d.station_id === chosenId)?.area_trend;
@@ -614,7 +643,7 @@ function DockPicker({ docks, suggestedId, chosenId, walkToStart, loadingId, onPi
               <span className="dock-sub">
                 {loadingId === d.station_id
                   ? <><span className="sk sk-line" style={{ width: "72%" }} /><span className="sr-only">Loading route…</span></>
-                  : `Arrive ${clock(walkToStart + d.bike_minutes + d.walk_minutes)} · ${mins(d.walk_minutes)} walk · ${d.docks_range[0]}–${d.docks_range[1]} open`}
+                  : `Arrive ${arrive(walkToStart + d.bike_minutes + d.walk_minutes)} · ${mins(d.walk_minutes)} walk · ${d.docks_range[0]}–${d.docks_range[1]} open`}
               </span>
             </span>
             <ChanceRing pct={d.chance_open} label={d.chance_label} />
@@ -639,6 +668,8 @@ const RIDE_KEY = "tandem.ride";
 const RIDE_MAX_AGE_MS = 3 * 60 * 60 * 1000;   // older than 3 hours: the ride is over, start fresh
 const SAVE_EVERY_MS = 2000;
 const START_CHECK_MS = 30000;   // pick-up dock re-check while walking (PRD says ~1 min; 30 s for fast sims)
+const SHARE_SIM_MS = 2000;       // Share my ETA: a simulated ride sends its position this often (it moves fast)
+const SHARE_GPS_MS = 10000;      // ...and a real ride this often
 
 function saveRide(t, n, speed) {
   try {
@@ -646,7 +677,7 @@ function saveRide(t, n, speed) {
       v: 1,
       savedAt: Date.now(),
       speed,
-      trip: { base: t.base, plan: t.plan, end: t.end, destination: t.destination, fields: t.fields },
+      trip: { base: t.base, plan: t.plan, end: t.end, destination: t.destination, fields: t.fields, ends: t.ends },
       nav: { legs: n.legs, i: n.i, d: n.d, origin: n.origin, reported: n.reported, answered: n.answered },
     }));
   } catch { /* storage full or blocked (private mode): the ride just isn't resumable */ }
@@ -723,6 +754,14 @@ export default function App() {
   const [placesOpen, setPlacesOpen] = useState(false);
   const [placeLabel, setPlaceLabel] = useState("");
   const [placeAddress, setPlaceAddress] = useState("");
+  const [sharing, setSharing] = useState(loadShare);   // Share my ETA: {id, key, path} while a link is live
+  const [shareMsg, setShareMsg] = useState("");
+  const [shareBusy, setShareBusy] = useState(false);
+  const [trips, setTrips] = useState(loadTrips);
+  const [tripNote, setTripNote] = useState(null);     // {text, undo?}: a trip was saved or removed
+  const [tripBusy, setTripBusy] = useState(null);     // the saved trip being planned
+  const [leaveIn, setLeaveIn] = useState(0);          // plan ahead: minutes from now (0 = now)
+  const [, setTick] = useState(0);                    // keeps "Plan for 5:40 PM" on the right minute
 
   const here = useRef(null);
   const originPicked = useRef(null);
@@ -744,9 +783,15 @@ export default function App() {
   const wakeGen = useRef(0);
   const gpsRef = useRef(() => {});
   const optionsRef = useRef(routeOptions);
+  const shareRef = useRef(sharing);
+  const shareSent = useRef({ at: 0, route: "" });   // when a position last went out, and for which route
+  const lastFix = useRef(null);                     // the last GPS position on a real ride
+  const leaveRef = useRef(leaveIn);
   audioRef.current = audioOn;
+  shareRef.current = sharing;
   speedRef.current = speed;
   optionsRef.current = routeOptions;
+  leaveRef.current = leaveIn;
 
   function say(line) {
     if (!line) return;
@@ -843,6 +888,18 @@ export default function App() {
       stopListening();
     }
   }
+
+  useEffect(() => {
+    if (!tripNote) return undefined;
+    const id = setTimeout(() => setTripNote(null), 8000);
+    return () => clearTimeout(id);
+  }, [tripNote]);
+
+  useEffect(() => {
+    if (!leaveIn) return undefined;
+    const id = setInterval(() => setTick((n) => n + 1), 20000);
+    return () => clearInterval(id);
+  }, [leaveIn]);
 
   // Pink mode (Cmd/Ctrl+Shift+P): recolor the map, and say which look is on for a moment.
   const [themeNote, setThemeNote] = useState(null);
@@ -1086,6 +1143,7 @@ export default function App() {
   }
 
   function stopNav() {
+    if (shareRef.current) stopShare();   // a new plan, or the simulated ride stopped: the link would be wrong
     if (nav.current) clearInterval(nav.current.timer);
     nav.current = null;
     clearRide();
@@ -1128,22 +1186,36 @@ export default function App() {
       setError("Enter where you're going.");
       return;
     }
+    const dest = destPicked.current || { address: destination.trim() };
+    const ends = {
+      from: storableEnd(here.current ? { current: true } : start, origin),
+      to: storableEnd(dest, destination),
+    };
+    await runPlan(start, dest, { origin, destination }, ends);
+  }
+
+  // Ask for a plan and show it. fields: the address boxes as shown; ends: the trip as a saved trip keeps it.
+  async function runPlan(start, dest, fields, ends) {
     setBusy(true);
     setWalking(false);
     try {
+      const lead = leaveRef.current;
       const p = await post("/api/plan", {
         route_options: optionsRef.current,
         origin: start,
-        destination: destPicked.current || { address: destination.trim() },
+        destination: dest,
+        ...(lead ? { leave_in: lead } : {}),
       });
+      p.planned_at = Date.now();
       trip.current = {
         base: p,
         plan: p,
         end: p.end_dock,
         destination: { lat: p.destination.lat, lon: p.destination.lon },
         routes: { [p.end_dock.station_id]: p.route.slice(1) },
-        fields: { origin, destination },   // the address boxes as typed, refilled after a reload
-        plannedAt: Date.now(),             // for a real ride's check-in: how many minutes ahead the % was
+        fields,   // the address boxes as typed, refilled after a reload
+        ends,
+        plannedAt: p.planned_at,   // for a real ride's check-in: how many minutes ahead the % was
       };
       guideRef.current = createGuide(p.route?.[1], p.end_dock);
       setDockArrived(false);
@@ -1156,6 +1228,89 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  }
+
+  // A saved trip: fill both boxes and plan it now, with live data (and the Leave choice).
+  function planSavedTrip(t) {
+    if (busy || navigating) return;
+    armSpeech();
+    stopNav();
+    if (listening) stopListening();
+    setError("");
+    setTripNote(null);
+    setHomeNotice("");
+    const next = touched(trips, t.id);
+    setTrips(next);
+    storeTrips(next);
+    setDestination(t.to.label);
+    destPicked.current = endPick(t.to);
+    const dest = endBody(t.to);
+    const ends = { from: t.from, to: t.to };
+    const fields = (o) => ({ origin: o, destination: t.to.label });
+    const go = (start, o) => {
+      setTripBusy(t.id);
+      runPlan(start, dest, fields(o), ends).finally(() => setTripBusy(null));
+    };
+    if (!t.from.current) {
+      here.current = null;
+      setLocated(false);
+      setOrigin(t.from.label);
+      originPicked.current = endPick(t.from);
+      go(endBody(t.from), t.from.label);
+      return;
+    }
+    // Saved from "Current location": ask where the rider is now.
+    originPicked.current = null;
+    here.current = null;
+    setLocated(false);
+    setOrigin("Finding you…");
+    if (!navigator.geolocation) {
+      setOrigin("");
+      setError("Couldn't get your location on this browser. Type your address instead.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        here.current = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        setOrigin("Current location");
+        setLocated(true);
+        go(here.current, "Current location");
+      },
+      (err) => {
+        setOrigin("");
+        setError(`Couldn't get your location: ${err.message || "permission denied"}. Type your address instead.`);
+      },
+    );
+  }
+
+  function saveTrip(name, ends) {
+    const next = withTrip(trips, name, ends);
+    const kept = storeTrips(next);
+    setTrips(next);
+    // The summary now says "Saved as …"; only say more when this browser wouldn't keep it.
+    setTripNote(kept ? null : { text: `${next[0].name} is saved for this visit only.` });
+  }
+
+  function removeTrip(t) {
+    const before = trips;
+    const next = trips.filter((x) => x.id !== t.id);
+    storeTrips(next);
+    setTrips(next);
+    setTripNote({
+      text: `Removed ${t.name}.`,
+      undo: () => {
+        storeTrips(before);
+        setTrips(before);
+        setTripNote(null);
+      },
+    });
+  }
+
+  // Leave now or later: re-plan the trip on screen for the new start (not during a ride).
+  function changeLeave(m) {
+    setLeaveIn(m);
+    leaveRef.current = m;
+    if (trip.current && !navigating && !busy) onSubmit();
   }
 
   // A route option changed: save it, and re-plan the trip on screen with it (not during a ride).
@@ -1225,6 +1380,13 @@ export default function App() {
     nav.current.timer = null;
     clearRide();
     moveTracker(leg.pts[leg.pts.length - 1], 0, true);
+    if (shareRef.current) {
+      // The friend sees "Arrived" for a while; the link then ends on its own.
+      pushShare(leg.pts[leg.pts.length - 1], { seconds_left: 0, leg: nav.current.legs.length - 1, arrived: true, simulated: true }, 0);
+      shareRef.current = null;
+      setSharing(null);
+      setShareMsg("You've arrived. Your link shows that for 30 minutes, then stops working.");
+    }
     setArrived(true);
     setRerouteCard(null);
     setBanner({
@@ -1497,6 +1659,7 @@ export default function App() {
     let secondsLeft = (1 - n.d / leg.total) * leg.seconds;
     for (let k = n.i + 1; k < n.legs.length; k++) secondsLeft += n.legs[k].seconds;
     const secondsAll = n.legs.reduce((sum, l) => sum + l.seconds, 0) || 1;
+    pushShare(pos, { heading, seconds_left: Math.round(secondsLeft), leg: n.i, simulated: true }, SHARE_SIM_MS);
 
     setBanner((b) => {
       const base = {
@@ -1587,6 +1750,7 @@ export default function App() {
     const t = trip.current;
     if (!t) return;
     if (nav.current?.timer) return;
+    setLeaveIn(0);   // a ride starts now; the next plan is for now too
     // A resumed ride always rebuilds from what was saved; otherwise reuse a nav that GPS guidance created.
     if (saved || !nav.current) nav.current = createNav(saved);
     if (!nav.current) return;
@@ -1633,8 +1797,97 @@ export default function App() {
     startNav();
   }
 
+  // ---- Share my ETA (share.js; the friend's page is ShareView.jsx) ----
+
+  const routeKey = () => `${trip.current?.plan?.start_dock?.station_id}>${trip.current?.end?.station_id}`;
+
+  // The route as the rider will follow it now, and where on it they are.
+  function shareRoute() {
+    const n = nav.current;
+    return n?.legs?.length ? { legs: n.legs, leg: n.i } : { legs: trip.current?.plan?.route || [], leg: 0 };
+  }
+
+  function secondsLeftNow() {
+    const n = nav.current;
+    if (!n?.timer) return (plan?.total_minutes ?? 0) * 60;
+    let left = (1 - n.d / n.legs[n.i].total) * n.legs[n.i].seconds;
+    for (let k = n.i + 1; k < n.legs.length; k++) left += n.legs[k].seconds;
+    return left;
+  }
+
+  // Send where the rider is, at most every `everyMs` (at once after a reroute or on arrival).
+  // Called from the simulation's timer and the GPS watch, so it reads refs only.
+  function pushShare(pos, extra, everyMs) {
+    const s = shareRef.current;
+    if (!s || !pos) return;
+    const now = Date.now();
+    const key = routeKey();
+    const rerouted = key !== shareSent.current.route;
+    if (!rerouted && !extra.arrived && now - shareSent.current.at < everyMs) return;
+    shareSent.current = { at: now, route: key };
+    const t = trip.current;
+    const body = { lat: pos[0], lon: pos[1], ...extra };
+    if (rerouted && t?.plan) {
+      Object.assign(body, routeUpdate({ ...shareRoute(), startDock: t.plan.start_dock, endDock: t.end }), extra.leg == null ? {} : { leg: extra.leg });
+    }
+    sendPosition(s, body).then((result) => {
+      if (shareRef.current !== s || (result !== "ended" && result !== "arrived")) return;
+      shareRef.current = null;
+      setSharing(null);
+      setShareMsg(result === "arrived"
+        ? "You've arrived. Your link shows that for 30 minutes, then stops working."
+        : "Your live link has ended.");
+    });
+  }
+
+  async function handOver(s) {
+    const text = `Follow my Citi Bike ride live. I should get there around ${clock(secondsLeftNow() / 60)}.`;
+    const how = await offerLink(shareUrl(s), text);
+    setShareMsg(how === "copied" ? "Link copied. Paste it to whoever you're meeting."
+      : how === "shared" ? "Link sent. It stops working when you arrive."
+        : how === "failed" ? `Copy this link: ${shareUrl(s)}` : "");
+  }
+
+  async function startShare() {
+    const t = trip.current;
+    if (!t?.plan || shareBusy) return;
+    setShareBusy(true);
+    setShareMsg("");
+    try {
+      const n = nav.current;
+      const s = await createShare({
+        ...shareRoute(),
+        destination: t.plan.destination,
+        startDock: t.plan.start_dock,
+        endDock: t.end || t.plan.end_dock,
+        arriveAt: Date.now() / 1000 + secondsLeftNow(),
+        simulated: !!n?.timer,
+        position: n?.timer ? n.pos : lastFix.current,
+      });
+      shareSent.current = { at: Date.now(), route: routeKey() };
+      shareRef.current = s;
+      setSharing(s);
+      await handOver(s);
+    } catch (err) {
+      setShareMsg(err.message || "Couldn't make a link right now.");
+    } finally {
+      setShareBusy(false);
+    }
+  }
+
+  function stopShare(note = "Stopped sharing. The link no longer works.") {
+    const s = shareRef.current;
+    shareRef.current = null;
+    setSharing(null);
+    setShareMsg(note);
+    endShare(s);
+  }
+
   gpsRef.current = (pos) => {
     if (nav.current?.timer) return;
+    lastFix.current = [pos.coords.latitude, pos.coords.longitude];
+    const heading = Number.isFinite(pos.coords.heading) ? pos.coords.heading : undefined;
+    pushShare(lastFix.current, { heading }, SHARE_GPS_MS);
     const ev = notePosition(guideRef.current, pos.coords.latitude, pos.coords.longitude, {
       accuracy: pos.coords.accuracy,
       trusted: false,
@@ -1657,6 +1910,10 @@ export default function App() {
   const LegIcon = banner?.leg === "BICYCLE" ? Bike : Footprints;
   const VoiceIcon = audioOn ? Volume2 : VolumeX;
   const locating = origin === "Finding you…";
+  // Plan ahead: a plan for later counts its times from when the rider leaves, not from now.
+  const lead = plan?.leave_in_minutes || 0;
+  const leaveAt = lead ? (plan.planned_at || Date.now()) + lead * 60000 : null;
+  const arrive = (m) => (leaveAt ? atClock(leaveAt + m * 60000) : clock(m));
   const shell = ["app", plan && "has-plan", navigating && "is-nav", navigating && nearDock && "has-sheet"]
     .filter(Boolean).join(" ");
 
@@ -1698,6 +1955,15 @@ export default function App() {
         <section id="live-planner" className="panel" aria-label="Trip planner">
           <div className="planner" hidden={navigating}>
             <h2 className="planner-title">Where to?</h2>
+            <TripsRow trips={trips} onUse={planSavedTrip} onRemove={removeTrip} busyId={tripBusy} disabled={busy} />
+            {tripNote ? (
+              <p id="trip-note" className="trip-note" role="status" key={tripNote.text}>
+                <span>{tripNote.text}</span>
+                {tripNote.undo ? (
+                  <button type="button" id="trip-undo" className="trip-undo" onClick={tripNote.undo}>Undo</button>
+                ) : null}
+              </p>
+            ) : null}
           </div>
           <form id="plan" className="search" onSubmit={onSubmit} hidden={navigating} noValidate>
             <div className="fields">
@@ -1904,6 +2170,7 @@ export default function App() {
                 </div>
               </div>
             ) : null}
+            <LeaveWhen value={leaveIn} onChange={changeLeave} disabled={navigating} />
             <RouteOptions value={routeOptions} onChange={changeOptions} locked={navigating} />
             <div className="search-cta">
               <button type="submit" id="go" className="btn btn-primary btn-lg" disabled={busy}>
@@ -1914,7 +2181,7 @@ export default function App() {
                   </>
                 ) : (
                   <>
-                    Plan my ride
+                    {leaveIn ? `Plan for ${clock(leaveIn)}` : "Plan my ride"}
                     <ArrowRight size={18} aria-hidden="true" />
                   </>
                 )}
@@ -2045,10 +2312,19 @@ export default function App() {
 
               <div id="overview" className="card summary" hidden={navigating || walking}>
                 {navigating || walking ? null : <WeatherNote weather={base.weather} />}
+                {leaveAt ? (
+                  <p id="leave-at" className="leave-at">
+                    <Clock3 size={16} aria-hidden="true" />
+                    <span>
+                      <strong>Leaving at {atClock(leaveAt)}</strong>
+                      The % are for then. Docks are checked again live when you start.
+                    </span>
+                  </p>
+                ) : null}
                 <div className="eta-row">
                   <p id="eta">
                     <span className="eyebrow">Arrive around</span>
-                    <Time value={clock(plan.total_minutes)} />
+                    <Time value={arrive(plan.total_minutes)} />
                   </p>
                   <div className="eta-total">
                     <strong>{mins(plan.total_minutes)}</strong>
@@ -2063,7 +2339,45 @@ export default function App() {
                   ]}
                 />
                 <RideFee fee={end.ride_fee} />
+                <SaveTrip ends={trip.current?.ends} trips={trips} onSave={saveTrip} />
               </div>
+
+              {walking || route.length < 3 ? null : (
+                <div id="share-eta" className={`card share-eta${sharing ? " is-live" : ""}`}>
+                  <div className="share-eta-row">
+                    <div className="share-eta-copy">
+                      <strong>
+                        {sharing ? <span className="live-dot" aria-hidden="true" /> : null}
+                        {sharing ? "Sharing your ETA live" : "Share your ETA"}
+                      </strong>
+                      <span>
+                        {sharing
+                          ? "Anyone with the link can follow this ride until you arrive."
+                          : "Send a live link. It stops working when you arrive."}
+                      </span>
+                    </div>
+                    <div className="share-eta-actions">
+                      {sharing ? (
+                        <>
+                          <button type="button" id="share-send" className="btn btn-secondary btn-sm" onClick={() => handOver(sharing)}>
+                            <Send size={15} aria-hidden="true" />
+                            Send link
+                          </button>
+                          <button type="button" id="share-stop" className="btn btn-ghost btn-sm" onClick={() => stopShare()}>
+                            Stop
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" id="share-start" className="btn btn-primary btn-sm" disabled={shareBusy} onClick={startShare}>
+                          <Share2 size={15} aria-hidden="true" />
+                          {shareBusy ? "Making link…" : "Share"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {shareMsg ? <p className="share-eta-msg" role="status">{shareMsg}</p> : null}
+                </div>
+              )}
 
               {walking ? (
                 <div id="walk-overview" className="card">
@@ -2071,7 +2385,7 @@ export default function App() {
                   <div className="eta-row">
                     <p className="eta">
                       <span className="eyebrow">Arrive around</span>
-                      <Time value={clock(base.just_walk.minutes)} />
+                      <Time value={arrive(base.just_walk.minutes)} />
                     </p>
                     <div className="eta-total">
                       <strong>{mins(base.just_walk.minutes)}</strong>
@@ -2182,6 +2496,7 @@ export default function App() {
                       <div className="sheet-sub">{nearDock === "pick" ? "Did you get a bike?" : "Is there room to dock?"}</div>
                     </div>
                   </div>
+                  {nearDock === "pick" ? <UnlockLink dock={plan?.start_dock} id="unlock-at-dock" /> : null}
                   <div className="sheet-actions">
                     <button type="button" className="ok" onClick={dockDone}>
                       <Check size={19} aria-hidden="true" />
@@ -2209,6 +2524,7 @@ export default function App() {
                     turns={route[0]?.steps}
                   >
                     <StartChance dock={plan.start_dock} />
+                    <UnlockLink dock={plan.start_dock} id="unlock-step" compact />
                   </Step>
                   <Step mode="BICYCLE" verb={`Bike ${mins(end.bike_minutes)} to`} place={end.name} turns={route[1]?.steps}>
                     <RoadNotes leg={route[1]} />
@@ -2219,6 +2535,7 @@ export default function App() {
                       walkToStart={base.start_dock.walk_minutes}
                       loadingId={loadingDock}
                       onPick={pickEnd}
+                      arrive={arrive}
                     />
                   </Step>
                   <Step

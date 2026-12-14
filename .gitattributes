@@ -1,4 +1,5 @@
 # Model files must keep Unix line endings on every computer. LightGBM refuses to load trees.txt with
 # Windows line endings, which Git adds on Windows when core.autocrlf is true.
 app/model_v5*/trees.txt -text
+app/model_v6*/trees.txt -text
 *.npz binary

@@ -22,6 +22,8 @@ whichever count the model predicts. Walks under 5 minutes use the 5-minute table
 from __future__ import annotations
 
 import json
+import math
+import os
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -30,8 +32,14 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-FILES = Path(__file__).resolve().parent / "model_v5"
-FOLDERS = {"docks": FILES, "bikes": FILES.parent / "model_v5_bikes"}
+_APP = Path(__file__).resolve().parent
+# v6 (user, 2026-12-10): the v5 trees plus the 5 nearest docks' fill and 15-minute change (both models) and
+# e-bikes at the dock (bikes model). MODEL_VERSION=v5 switches back to the v5 files, which stay in the repo.
+VERSION = os.environ.get("MODEL_VERSION", "v6" if (_APP / "model_v6" / "trees.txt").is_file() else "v5")
+FILES = _APP / f"model_{VERSION}"
+FOLDERS = {"docks": FILES, "bikes": _APP / f"model_{VERSION}_bikes"}
+BASE_INPUTS = {"missing_history": "missing"}     # meta feature name -> station_inputs key, where they differ
+KM_PER_LAT, KM_PER_LON = 110.57, 111.32 * math.cos(math.radians(40.73))   # as the model repo (flat earth)
 NEW_YORK = ZoneInfo("America/New_York")
 TRIP_LENGTHS = np.arange(5, 65, 5)
 BAND_EDGES = [1, 3, 6, 11]                 # docks now: 0 | 1-2 | 3-5 | 6-10 | 11+
@@ -93,10 +101,12 @@ class Model:
         self.low_high = z["low_high"]
         g = self.meta["grid"]
         self.grid = np.round(np.arange(g["start"], g["stop"] + g["step"] / 2, g["step"]), 2)
+        self.features = self.meta["features"]
+        self.neighbours = self.meta.get("neighbours")          # v6: {"k", "max_meters", "minutes"}
         assert self.meta["trip_lengths"] == TRIP_LENGTHS.tolist() and self.meta["band_edges"] == BAND_EDGES
 
     def predict(self, rows: np.ndarray) -> np.ndarray:
-        """rows: (k, 9) in FEATURES order -> change from docks now."""
+        """rows: (k, len(features)) in meta["features"] order -> change from docks now."""
         return self.trees.predict(rows)
 
     def lookup(self, sit: int, h: int, n: float, tier: int, pred: float) -> tuple[float, float, float]:
@@ -112,8 +122,7 @@ class Model:
         for x, m in zip(inputs, minutes):
             lo, hi, w = blend(m)
             for h, share in ((lo, 1 - w), (hi, w)):
-                rows.append([x["n"], x["capacity"], x["trend15"], x["trend5"], x["missing"], x["habit"],
-                             h, x["hour_dec"], x["day_type"]])
+                rows.append([h if f == "h" else _num(x[BASE_INPUTS.get(f, f)]) for f in self.features])
                 plan.append((h, share))
         change = self.predict(np.asarray(rows, dtype="float64")) if rows else []
         out = []
@@ -147,6 +156,53 @@ def model(count: str = "docks") -> Model:
     return _models[count]
 
 
+def _num(v) -> float:
+    return math.nan if v is None else float(v)
+
+
+_near_cache: dict[tuple, list[str]] = {}
+_near_for: list = [None]          # the station list the cache was built from
+
+
+def nearest(feed, station, k: int, max_m: float) -> list[str]:
+    """The k nearest other docks (capacity > 0) within max_m metres, nearest first. Docks don't move, so
+    this is worked out once per station, and afresh when the feed swaps in a new station list."""
+    if _near_for[0] is not feed.stations:
+        _near_cache.clear()
+        _near_for[0] = feed.stations
+    key = (station.station_id, k, max_m)
+    if key not in _near_cache:
+        def metres(s):
+            dx = (s.lon - station.lon) * KM_PER_LON * 1000
+            dy = (s.lat - station.lat) * KM_PER_LAT * 1000
+            return math.hypot(dx, dy)
+        near = sorted((metres(s), s.station_id) for s in feed.stations.values()
+                      if s.station_id != station.station_id and s.capacity > 0)
+        _near_cache[key] = [sid for d, sid in near[:k] if d <= max_m]
+    return _near_cache[key]
+
+
+def neighbour_inputs(feed, station, now: float, count: str, k: int, max_m: float, minutes: int) -> dict:
+    """nbr_fill: the neighbours' count / their spaces; nbr_t15: the sum of their changes over `minutes`.
+    Only neighbours the feed reports count (as in training: model/v6_inputs.neighbour_arrays); None when
+    none qualify, which the trees treat as missing."""
+    total = cap = change = 0.0
+    seen = changed = 0
+    for sid in nearest(feed, station, k, max_m):
+        st = feed.status.get(sid)
+        if st is None:
+            continue
+        c = st.docks if count == "docks" else st.bikes
+        total += c
+        cap += feed.stations[sid].capacity
+        seen += 1
+        past = feed.count_ago(sid, minutes, now, count)
+        if past is not None:
+            change += c - past
+            changed += 1
+    return {"nbr_fill": total / cap if seen and cap > 0 else None, "nbr_t15": change if changed else None}
+
+
 def station_inputs(feed, station, now: float, count: str = "docks") -> dict:
     """The trees' inputs for one station right now, from the live feed."""
     m = model(count)
@@ -158,7 +214,13 @@ def station_inputs(feed, station, now: float, count: str = "docks") -> dict:
     hour_dec = local.hour + local.minute / 60
     dt = day_type(local.weekday())
     i = m.row.get(station.station_id)
-    return {
+    extra = {}
+    if m.neighbours:
+        nb = m.neighbours
+        extra = neighbour_inputs(feed, station, now, count, int(nb["k"]), float(nb["max_meters"]), int(nb["minutes"]))
+    if "ebikes" in m.features:
+        extra["ebikes"] = float(st.ebikes)
+    return {**extra,
         "n": n, "capacity": float(station.capacity),
         "trend5": 0.0 if ago5 is None else n - ago5, "trend15": 0.0 if ago15 is None else n - ago15,
         "missing": float(ago5 is None or ago15 is None),

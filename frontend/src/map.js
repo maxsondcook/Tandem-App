@@ -22,25 +22,7 @@ const COLORS = () => ({
   walk: token("--map-walk", "#4d525a"),
   casing: token("--map-casing", "#ffffff"),
   ring: token("--map-ring", "#ffffff"),
-  good: token("--good", "#0b8c80"),
-  fair: token("--fair", "#a86400"),
-  poor: token("--poor", "#c2410c"),
-  track: token("--surface-3", "#e6eded"),
 });
-
-// Odds rings: the pick-up and drop-off pins sit inside a ring that fills to their % chance (a bike there,
-// room there, when the rider arrives), in the odds colors. The number itself is in the panel and tooltip.
-const RING = 42;
-const chanceOf = (dock, kind) => (kind === "pick" ? dock?.chance_bike : kind === "drop" ? dock?.chance_open : null);
-function oddsRing(pct, c) {
-  const r = (RING - 5) / 2;
-  const len = 2 * Math.PI * r;
-  const color = pct >= 70 ? c.good : pct >= 40 ? c.fair : c.poor;
-  const v = Math.max(0, Math.min(100, Number(pct) || 0));
-  return `<circle cx="${RING / 2}" cy="${RING / 2}" r="${r}" fill="${c.ring}" fill-opacity="0.92" stroke="${c.track}" stroke-width="4"/>`
-    + `<circle cx="${RING / 2}" cy="${RING / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="4" stroke-linecap="round"
-      stroke-dasharray="${len.toFixed(1)}" stroke-dashoffset="${(len * (1 - v / 100)).toFixed(1)}" transform="rotate(-90 ${RING / 2} ${RING / 2})"/>`;
-}
 
 const GLYPH = {
   pick: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg>',
@@ -51,7 +33,7 @@ const GLYPH = {
 const ARROW = '<svg class="trk-arrow" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 19 21 12 17 5 21z"/></svg>';
 
 // Google Maps gets the same pins as Leaflet: an SVG drawn with the page's colors (not stock symbols).
-function googlePin(kind, c, pct = null) {
+function googlePin(kind, c) {
   const g = window.google.maps;
   const s = kind === "start" ? 18 : 30;
   const glyph = (inner) => `<g transform="translate(7.5 7.5) scale(0.625)" fill="none" stroke="${c.ring}" stroke-width="2.6"
@@ -69,14 +51,11 @@ function googlePin(kind, c, pct = null) {
       : '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/>';
     body = `<circle cx="15" cy="15" r="13.75" fill="${c[kind] || c.drop}" stroke="${c.ring}" stroke-width="2.5"/>${glyph(inner)}`;
   }
-  const ringed = pct != null;
-  const size = ringed ? RING : s;
-  const inner = ringed ? `${oddsRing(pct, c)}<g transform="translate(${(RING - s) / 2} ${(RING - s) / 2})">${body}</g>` : body;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${inner}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${s}" height="${s}" viewBox="0 0 ${s} ${s}">${body}</svg>`;
   return {
     url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
-    scaledSize: new g.Size(size, size),
-    anchor: new g.Point(size / 2, size / 2),
+    scaledSize: new g.Size(s, s),
+    anchor: new g.Point(s / 2, s / 2),
   };
 }
 
@@ -122,28 +101,28 @@ export function mapReady() {
 
 // A quiet basemap so the route is the loudest thing on it.
 const GOOGLE_LIGHT = [
-  { elementType: "geometry", stylers: [{ color: "#eceff0" }] },
+  { elementType: "geometry", stylers: [{ color: "#f2f2f2" }] },
   { elementType: "labels.icon", stylers: [{ visibility: "off" }] },
-  { elementType: "labels.text.fill", stylers: [{ color: "#6b7c7f" }] },
-  { elementType: "labels.text.stroke", stylers: [{ color: "#eceff0" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#5c5c5c" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#f2f2f2" }] },
   { featureType: "poi", stylers: [{ visibility: "off" }] },
-  { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: "#d6e9e1" }] },
+  { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: "#e3e3e3" }] },
   { featureType: "road", elementType: "geometry", stylers: [{ color: "#ffffff" }] },
-  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#e2e8e9" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#dedede" }] },
   { featureType: "transit", stylers: [{ visibility: "off" }] },
-  { featureType: "water", elementType: "geometry", stylers: [{ color: "#cfe1e4" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#d6d6d6" }] },
 ];
 const GOOGLE_DARK = [
-  { elementType: "geometry", stylers: [{ color: "#0d181b" }] },
+  { elementType: "geometry", stylers: [{ color: "#161616" }] },
   { elementType: "labels.icon", stylers: [{ visibility: "off" }] },
-  { elementType: "labels.text.fill", stylers: [{ color: "#6f8a8e" }] },
-  { elementType: "labels.text.stroke", stylers: [{ color: "#0d181b" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#9a9a9a" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#161616" }] },
   { featureType: "poi", stylers: [{ visibility: "off" }] },
-  { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: "#122824" }] },
-  { featureType: "road", elementType: "geometry", stylers: [{ color: "#1b2e33" }] },
-  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#223a40" }] },
+  { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: "#1e1e1e" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#262626" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#303030" }] },
   { featureType: "transit", stylers: [{ visibility: "off" }] },
-  { featureType: "water", elementType: "geometry", stylers: [{ color: "#08141a" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#0c0c0c" }] },
 ];
 
 // Pink mode: blush land, white streets, rose water, plum labels.
@@ -160,7 +139,7 @@ const GOOGLE_PINK = [
   { featureType: "water", elementType: "geometry", stylers: [{ color: "#f4c2d3" }] },
 ];
 const googleStyle = () => (pink() ? GOOGLE_PINK : dark() ? GOOGLE_DARK : GOOGLE_LIGHT);
-const googleBackground = () => (pink() ? "#fcebf0" : dark() ? "#0d181b" : "#eceff0");
+const googleBackground = () => (pink() ? "#fcebf0" : dark() ? "#161616" : "#f2f2f2");
 
 // The theme changed (pink mode): restyle the basemap and repaint the route and pins in the new colors.
 export function refreshMapTheme() {
@@ -227,7 +206,7 @@ export async function drawRoute(el, dots, legs, { fit = true, also = [] } = {}) 
     for (const [p, kind, title] of dots) {
       const position = { lat: p.lat, lng: p.lon };
       bounds.extend(position);
-      drawn.push(new g.Marker({ position, map, title, zIndex: 10, icon: googlePin(kind, c, chanceOf(p, kind)) }));
+      drawn.push(new g.Marker({ position, map, title, zIndex: 10, icon: googlePin(kind, c) }));
     }
     for (const [lat, lng] of also) bounds.extend({ lat, lng });
     if (fit) map.fitBounds(bounds, 48);
@@ -262,15 +241,11 @@ export async function drawRoute(el, dots, legs, { fit = true, also = [] } = {}) 
       }
     }
     for (const [p, kind, title] of dots) {
-      const pct = chanceOf(p, kind);
-      const pin = `<div class="pin pin-${kind}">${GLYPH[kind] || ""}</div>`;
-      const size = pct != null ? RING : kind === "start" ? 18 : 30;
+      const size = kind === "start" ? 18 : 30;
       L.marker([p.lat, p.lon], {
         icon: L.divIcon({
           className: "",
-          html: pct != null
-            ? `<div class="pin-odds"><svg width="${RING}" height="${RING}" aria-hidden="true">${oddsRing(pct, c)}</svg>${pin}</div>`
-            : pin,
+          html: `<div class="pin pin-${kind}">${GLYPH[kind] || ""}</div>`,
           iconSize: [size, size],
           iconAnchor: [size / 2, size / 2],
         }),

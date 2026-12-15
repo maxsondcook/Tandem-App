@@ -441,26 +441,36 @@ def check_reroute(feed: LiveFeed, router, position: Point, station_id: str, dest
         return {"reroute": False, "station_id": station_id, "docks_now": None if st is None else st.docks,
                 "warning": (forced or "") + " No other dock nearby yet; keep going."}
     pts = [(e.lat, e.lon) for e in ends]
-    # Docks are compared with the free estimate: they all sit near the destination, so its errors mostly
-    # cancel, and the chance of room decides more than a minute either way. Google is asked only for the
-    # dock the rider is switched to (_reroute_json), so a check that keeps the dock costs nothing.
+    # Docks are compared with the free estimate first: a check that keeps the dock costs no Google call.
     line = StraightLineRouter()
-    ride = line.minutes([position], pts, "BICYCLE")[0]
-    walk = [row[0] for row in line.minutes(pts, [destination], "WALK")]
-    rated = _rate(feed, ends, [ride], walk, _between(ends), [0.0], now, chance_fn)[0]
 
+    def rate_with(r) -> list[_End]:
+        ride = r.minutes([position], pts, "BICYCLE")[0]
+        walk = [row[0] for row in r.minutes(pts, [destination], "WALK")]
+        return _rate(feed, ends, [ride], walk, _between(ends), [0.0], now, chance_fn)[0]
+
+    def better_than(cur: _End, rated: list[_End]) -> list[_End]:
+        mine = _shown(cur.est.chance)
+        if _under(cur.est.chance, AT_RISK):
+            return [o for o in rated[1:] if o.expected < cur.expected and _shown(o.est.chance) > mine]
+        return [o for o in rated[1:]
+                if cur.expected - o.expected >= REROUTE_MARGIN_MIN and _shown(o.est.chance) >= mine]
+
+    rated = rate_with(line)
     keep = {"reroute": False, "station_id": station_id, "docks_now": None if st is None else st.docks}
     if forced is None:
         cur = rated[0]
+        better = better_than(cur, rated)
+        if better:
+            # Before moving the rider, confirm with real travel times (Google). The estimate's errors cancel
+            # only for docks in the same direction, and a switch can be for as little as half a minute: a
+            # rider was moved "2.0 min faster" between two 100% docks right after setting off (2026-12-15).
+            rated = rate_with(router)
+            cur = rated[0]
+            better = better_than(cur, rated)
         keep.update(eta_minutes=round(cur.ride, 1), predicted_docks_on_arrival=round(cur.est.predicted, 1),
                     chance_open=round(cur.est.chance * 20) * 5, chance_label=model_v5.label(cur.est.chance),
                     expected_minutes=round(cur.expected, 1))
-        mine = _shown(cur.est.chance)
-        if _under(cur.est.chance, AT_RISK):
-            better = [o for o in rated[1:] if o.expected < cur.expected and _shown(o.est.chance) > mine]
-        else:
-            better = [o for o in rated[1:]
-                      if cur.expected - o.expected >= REROUTE_MARGIN_MIN and _shown(o.est.chance) >= mine]
         if not better and _under(cur.est.chance, VERY_LOW):
             skip = set(exclude) | {o.station.station_id for o in rated}
             sure = _sure_dock(feed, line, position, destination, skip, 0.0, now, chance_fn)

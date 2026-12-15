@@ -320,3 +320,25 @@ def test_google_plain_leg_is_unchanged(monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=None: _google_reply(4.5))
     leg = GoogleRouter("k").leg(A_DOCK, B_DOCK, "WALK")
     assert set(leg) == {"path", "steps"}
+
+
+@pytest.mark.parametrize("google, shown", [
+    ("Turn right onto FDR Dr", "Turn right to ride beside FDR Dr (not on the highway)"),
+    ("Continue onto Henry Hudson Pkwy", "Continue to ride beside Henry Hudson Pkwy (not on the highway)"),
+    ("Turn left onto E 38th St", "Turn left onto E 38th St"),
+    ("Turn right toward FDR Dr", "Turn right toward FDR Dr"),
+    ("Turn left onto FDR Drive Service Rd", "Turn left onto FDR Drive Service Rd"),
+])
+def test_bike_steps_never_put_the_rider_on_a_no_bike_highway(google, shown):
+    from app.routing import bike_step_text
+    assert bike_step_text(google) == shown
+
+
+def test_walk_steps_keep_googles_words(monkeypatch):
+    def reply(req, timeout=None):
+        return io.BytesIO(json.dumps({"routes": [{"duration": "60s", "polyline": {"encodedPolyline": "_p~iF~ps|U_ulLnnqC"},
+            "legs": [{"steps": [{"distanceMeters": 80, "navigationInstruction": {
+                "maneuver": "TURN_RIGHT", "instructions": "Turn right onto FDR Dr"}}]}]}]}).encode())
+    monkeypatch.setattr("urllib.request.urlopen", reply)
+    assert GoogleRouter("k").leg(A_DOCK, B_DOCK, "WALK")["steps"][0]["text"] == "Turn right onto FDR Dr"
+    assert GoogleRouter("k").bike_routes(A_DOCK, B_DOCK)[0]["steps"][0]["text"].endswith("(not on the highway)")

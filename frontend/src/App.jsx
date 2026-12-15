@@ -537,6 +537,29 @@ function whyThisDock(docks, suggestedId) {
   return diff >= 0.5 && s.chance_open > nearest.chance_open ? `${time}, but ${odds}.` : `${time}, and ${odds}.`;
 }
 
+// The two numbers a rider plans around, side by side at the top of the trip: the % chance of a bike at
+// the pick-up dock and of room at the drop-off dock, when they get there. Plain % only.
+function OddsRow({ pick, drop }) {
+  const items = [
+    pick?.chance_bike != null && { key: "pick", pct: pick.chance_bike, label: pick.chance_label, what: "Bike waiting", name: pick.name },
+    drop?.chance_open != null && { key: "drop", pct: drop.chance_open, label: drop.chance_label, what: "Open dock", name: drop.name },
+  ].filter(Boolean);
+  if (!items.length) return null;
+  return (
+    <div id="odds" className="odds">
+      {items.map((o) => (
+        <div key={o.key} className="odds-item" id={`odds-${o.key}`}>
+          <ChanceRing pct={o.pct} label={o.label} size={44} />
+          <span className="odds-copy">
+            <strong>{o.what}</strong>
+            <span>{o.name}</span>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // The pick-up dock's % chance that a bike is still there when the rider walks up, and its backup.
 // Citi Bike's own link for this dock (from its feed), for the rider's phone. Tandem can't unlock bikes
 // itself, so this opens the Citi Bike app on its QR scanner. Null when the feed gives no link.
@@ -2338,6 +2361,7 @@ export default function App() {
                     { mode: "WALK", minutes: end.walk_minutes },
                   ]}
                 />
+                <OddsRow pick={plan.start_dock} drop={end} />
                 <RideFee fee={end.ride_fee} />
                 <SaveTrip ends={trip.current?.ends} trips={trips} onSave={saveTrip} />
               </div>

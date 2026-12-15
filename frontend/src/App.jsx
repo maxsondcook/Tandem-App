@@ -539,6 +539,12 @@ function whyThisDock(docks, suggestedId) {
 
 // The two numbers a rider plans around, side by side at the top of the trip: the % chance of a bike at
 // the pick-up dock and of room at the drop-off dock, when they get there. Plain % only.
+// How the drop-off % held up on days the model never trained on (tandem-model, model/output/v5_summary.json
+// "calibration", sim_trees: leave-weeks-out tests on Oct 14 - Dec 1, 2026). Said 80-90%: room 84% of the time;
+// said 90-100%: room 99.2% of the time, and 92% of all calls fall in that band (why so many docks read 100%).
+// Room at the drop-off only: there is no such table for bikes at the pick-up yet. Update after a retrain.
+const TRACK_RECORD = "When we've said 90% or more for an open dock, there was room 99 times in 100 on days our model hadn't seen.";
+
 function OddsRow({ pick, drop }) {
   const items = [
     pick?.chance_bike != null && { key: "pick", pct: pick.chance_bike, label: pick.chance_label, what: "Bike waiting", name: pick.name },
@@ -556,6 +562,12 @@ function OddsRow({ pick, drop }) {
           </span>
         </div>
       ))}
+      {drop?.chance_open != null && (
+        <p id="odds-track" className="odds-track">
+          <Info size={13} aria-hidden="true" />
+          <span>{TRACK_RECORD}</span>
+        </p>
+      )}
     </div>
   );
 }

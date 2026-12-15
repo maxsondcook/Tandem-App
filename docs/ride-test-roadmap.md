@@ -104,6 +104,7 @@ change (section K).
 | C29 | The suggested drop-off is not the nearest dock: a "Why this dock?" line gives the trade in minutes and % | now |
 | C30 | Docks around a dock lost 5+ free docks (drop-off) or bikes (pick-up) in 15 min: "Filling fast nearby" note | now |
 | C31 | Broken equipment at a dock: "N docks out of service here" at the drop-off; at the pick-up only when broken bikes outnumber working ones | now |
+| C32 | The plan says how the drop-off % held up on days the model never saw, in one line under the odds | now |
 
 ### D. Choices on the plan, before leaving
 

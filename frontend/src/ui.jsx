@@ -161,7 +161,7 @@ export function Intro() {
         <ul className="features">
           <li className="feature">
             <span className="feature-icon"><Gauge size={18} aria-hidden="true" /></span>
-            <span><strong>Dock odds before you go</strong><span>The chance of a bike at pick-up and room at drop-off, for when you arrive.</span></span>
+            <span><strong>Dock odds before you go</strong><span>The chance of a bike at pick-up and room at drop-off, for when you arrive. When we say 90% or more, there's room 99 times in 100.</span></span>
           </li>
           <li className="feature">
             <span className="feature-icon"><RefreshCw size={18} aria-hidden="true" /></span>

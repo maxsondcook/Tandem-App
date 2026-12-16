@@ -122,3 +122,31 @@ def test_a_reroute_asks_only_for_the_new_dock():
     r = check_reroute(make_feed(E1=(5, 12), E2=(5, 12)), g, ORIGIN, "E1", DEST, NOW, pretend_full=True, chance_fn=fixed())
     assert r["reroute"] is True
     assert g.matrix == 1 and g.legs == 2          # the walk time, then the bike and walk lines
+
+
+class FlatRouter(CountingRouter):
+    """Real travel times that say every dock is the same distance away."""
+
+    def minutes(self, origins, destinations, mode):
+        self.matrix += len(origins) * len(destinations)
+        return [[5.0 for _ in destinations] for _ in origins]
+
+
+def test_a_switch_the_estimate_suggests_is_checked_with_real_times_first():
+    """The estimate says E1 is faster than the rider's E2; real times say they're the same: stay."""
+    from app.planner import check_reroute
+    from tests.test_live import DEST, NOW, ORIGIN, fixed, make_feed
+    f = make_feed(E1=(5, 12), E2=(5, 12))
+    g = FlatRouter()
+    r = check_reroute(f, g, ORIGIN, "E2", DEST, NOW, chance_fn=fixed())
+    assert r["reroute"] is False and r["station_id"] == "E2"
+    assert g.matrix > 0 and g.legs == 0          # Google was asked, and no new route was drawn
+
+
+def test_a_switch_real_times_agree_with_still_happens():
+    from app.planner import check_reroute
+    from tests.test_live import DEST, NOW, ORIGIN, fixed, make_feed
+    f = make_feed(E1=(5, 12), E2=(5, 12))
+    g = CountingRouter()                         # real times = the estimate here: E1 is faster
+    r = check_reroute(f, g, ORIGIN, "E2", DEST, NOW, chance_fn=fixed())
+    assert r["reroute"] is True and r["new_end_dock"]["station_id"] == "E1"

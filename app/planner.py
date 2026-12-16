@@ -645,6 +645,31 @@ def walk_route(router, origin: Point, destination: Point) -> dict:
     return {"route": [{"mode": "WALK", "minutes": round(minutes, 1), **router.leg(origin, destination, "WALK")}]}
 
 
+OWN_BIKE_MIN_M = 50   # start and destination closer than this: there is nothing to ride
+
+
+def own_bike_route(router, origin: Point, destination: Point, leave_in: float = 0.0) -> dict:
+    """My bike mode: one bike leg from door to door, no docks and no live feed.
+
+    `router` is the OptionsRouter, so the leg gets the rider's route options (cobblestone, Fastest or
+    Safer roads, closures) and its road notes. A checked route brings its own ride time; otherwise the
+    time comes from the router's estimate. About 1 to 3 Google calls, against ~11 for a Citi Bike plan."""
+    if meters_between(origin, destination) < OWN_BIKE_MIN_M:
+        return {"error": "Your start and destination are the same place."}
+    leg = {"mode": "BICYCLE", **router.leg(origin, destination, "BICYCLE")}
+    if leg.get("minutes") is None:
+        leg["minutes"] = round(router.minutes([origin], [destination], "BICYCLE")[0][0], 1)
+    minutes = leg["minutes"]
+    return {
+        "mode": "own_bike",
+        "route": [leg],
+        "total_minutes": minutes,
+        "expected_minutes": minutes,
+        "router": router.name,
+        "leave_in_minutes": leave_in,
+    }
+
+
 def end_route(feed: LiveFeed, router, start: Point, station_id: str, destination: Point) -> dict:
     """Bike and walk legs when the rider picks a different drop-off dock from the plan's list."""
     dock = feed.stations.get(station_id)

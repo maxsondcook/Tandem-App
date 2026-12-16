@@ -94,6 +94,14 @@ closures, cyclist crashes and 311 potholes, fetched daily from NYC Open Data (`R
 Closed blocks are avoided in both modes; docks on cobbled streets stay usable ("Walk your bike the last 40 m").
 Details: [docs/prd-route-options.md](docs/prd-route-options.md).
 
+**My bike.** A "Ride: Citi Bike | My bike" switch on the "Where to?" screen (saved on the device). My bike
+plans one bike leg door to door through `POST /api/own-bike` (`own_bike_route` in `app/planner.py`): the same
+route options, road notes, weather, plan ahead, spoken directions, simulated ride, saved trips and Share my
+ETA, with no docks, odds or dock buttons. It never reads the Citi Bike feed, so it works while the feed is
+down, and costs about 1 to 3 Google calls a trip (a Citi Bike plan is ~11). Off the route mid-ride, the page
+asks the same endpoint for a new route from where the rider is. The friend's Share my ETA line leaves out
+the first 150 m, so it never shows the rider's door.
+
 **Rerouting.** While riding, the app sends its position to `/api/reroute` (every 15 s on the test
 page). The rider keeps the dock they are riding to unless it closes, fills or stops reporting; its % drops
 under 50% and another dock is faster on average **and** shows a higher %; or another dock is at least

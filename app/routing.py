@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -221,13 +222,29 @@ class GoogleRouter:
                 for st in leg.get("steps", []):
                     nav = st.get("navigationInstruction") or {}
                     if nav.get("instructions"):
-                        steps.append({"text": nav["instructions"].split("\n")[0],
+                        text = nav["instructions"].split("\n")[0]
+                        steps.append({"text": bike_step_text(text) if mode == "BICYCLE" else text,
                                       "maneuver": nav.get("maneuver", ""),
                                       "meters": st.get("distanceMeters", 0)})
             minutes = float(route["duration"].rstrip("s")) / 60 if route.get("duration") else None
             out.append({"path": decode_polyline(route["polyline"]["encodedPolyline"]), "steps": steps,
                         "minutes": minutes})
         return out
+
+
+# Highways where bikes are banned. Google's bike directions sometimes name one ("Turn right onto FDR Dr")
+# when the rider is on the path or service road beside it; read literally, that alarms a cyclist.
+NO_BIKE_HIGHWAYS = ("FDR Dr", "Franklin D. Roosevelt Dr", "Harlem River Dr", "Henry Hudson Pkwy",
+                    "Brooklyn-Queens Expy", "Brooklyn Queens Expy", "Gowanus Expy", "Belt Pkwy",
+                    "Major Deegan Expy", "Cross Bronx Expy", "Bruckner Expy", "Long Island Expy",
+                    "Grand Central Pkwy", "Staten Island Expy", "Van Wyck Expy")
+_HIGHWAY_STEP = re.compile(r"\b(?:onto|on|along) (?:the )?(" + "|".join(re.escape(h) for h in NO_BIKE_HIGHWAYS)
+                           + r")(?![\w-])")
+
+
+def bike_step_text(text: str) -> str:
+    """A bike step that names a no-bike highway says the rider is beside it, not on it."""
+    return _HIGHWAY_STEP.sub(lambda m: f"to ride beside {m.group(1)} (not on the highway)", text, count=1)
 
 
 _nominatim_lock = threading.Lock()

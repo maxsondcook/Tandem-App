@@ -134,3 +134,11 @@ test("a broken bike or two at the pick-up is not worth a note [C31]", async ({ p
   await expect(page.locator("#start-service")).toHaveCount(0);
   await expect(page.locator("#end-service")).toHaveCount(0);
 });
+
+test("the odds say how they held up on days the model never saw [C32]", async ({ page, request }) => {
+  await scenario(request, {});
+  await page.goto("/");
+  await planTrip(page);
+  await expect(page.locator("#odds-track")).toContainText("99 times in 100");
+  await expectNoWords(page);
+});

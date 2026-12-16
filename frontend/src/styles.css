@@ -829,6 +829,11 @@ label.ro-row { cursor: pointer; }
   font-size: 12px; color: var(--ink-2);
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
 }
+.odds-track {   /* the track record under the two odds: quiet, ink only */
+  grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 6px; margin: 2px 2px 0;
+  font-size: 12px; line-height: 1.4; color: var(--ink-2);
+}
+.odds-track svg { flex: none; margin-top: 2px; color: var(--ink-3); }
 @media (max-width: 420px) { .odds { grid-template-columns: minmax(0, 1fr); } }
 
 /* Just walk */

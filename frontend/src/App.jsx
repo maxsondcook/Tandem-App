@@ -2243,9 +2243,11 @@ export default function App() {
                     {arrived ? "Done" : "End"}
                   </button>
                 </div>
-                <div id="nav-then" hidden={!banner?.then}>
+                {/* Always there (empty when there's no next step), so the card keeps its height and the
+                    buttons below don't jump under the rider's thumb. */}
+                <div id="nav-then" className={banner?.then ? undefined : "empty"} aria-hidden={!banner?.then}>
                   <CornerDownRight size={15} aria-hidden="true" />
-                  {banner?.then}
+                  <span>{banner?.then || " "}</span>
                 </div>
                 <div className="nav-progress" aria-hidden="true">
                   <span style={{ width: `${Math.round((banner?.progress ?? 0) * 100)}%` }} />

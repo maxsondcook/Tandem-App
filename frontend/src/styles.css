@@ -1018,7 +1018,9 @@ label.ro-row { cursor: pointer; }
 }
 #start-chance .ring .dock-pct { font-size: 11.5px; }
 
-#dock-picker { display: grid; gap: 8px; margin-top: 2px; }
+#dock-picker, #parking-picker { display: grid; gap: 8px; margin-top: 2px; }
+.park-none { margin: 2px 2px 0; font-size: 12.5px; color: var(--ink-2); }
+.park-option { grid-template-columns: 20px minmax(0, 1fr); }
 .dock {
   display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 12px;
   width: 100%; padding: 12px 12px 12px 14px; text-align: left;

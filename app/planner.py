@@ -56,7 +56,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Callable
 
-from app import model_v5, nearby
+from app import model_v5, nearby, parking
 from app.live import LiveFeed, Station
 from app.routing import Point, StraightLineRouter, meters_between
 
@@ -656,6 +656,51 @@ def walk_route(router, origin: Point, destination: Point) -> dict:
     """The "just walk" route, fetched only when the rider taps it (one Google call)."""
     minutes = router.minutes([origin], [destination], "WALK")[0][0]
     return {"route": [{"mode": "WALK", "minutes": round(minutes, 1), **router.leg(origin, destination, "WALK")}]}
+
+
+OWN_BIKE_MIN_M = 50   # start and destination closer than this: there is nothing to ride
+PARK_DOOR_M = 20      # parking this close to the destination: no walking leg, the rider is there
+
+
+def own_bike_route(router, origin: Point, destination: Point, leave_in: float = 0.0,
+                   park_id: int | None = None, spots=None) -> dict:
+    """My bike mode: ride to bike parking near the destination, then walk the rest. No docks, no feed.
+
+    `router` is the OptionsRouter, so the bike leg gets the rider's route options (cobblestone, Fastest or
+    Safer roads, closures) and its road notes. A checked route brings its own ride time; otherwise the
+    time comes from the router's estimate.
+
+    Parking (app/parking.py): the SHOW nearest racks, corrals or shelters within NEAR_M of the destination.
+    `park_id` picks one of them (the rider chose it on the plan); otherwise the nearest. With none nearby,
+    the ride goes to the door and the plan says so. About 2 to 4 Google calls, against ~11 for Citi Bike."""
+    if meters_between(origin, destination) < OWN_BIKE_MIN_M:
+        return {"error": "Your start and destination are the same place."}
+    near = [(s, m) for s, m in (spots if spots is not None else parking.parking()).near(destination)
+            if meters_between(origin, (s.lat, s.lon)) >= OWN_BIKE_MIN_M]
+    chosen = next(((s, m) for s, m in near if s.id == park_id), near[0] if near else None)
+    end = (chosen[0].lat, chosen[0].lon) if chosen else destination
+
+    bike = {"mode": "BICYCLE", **router.leg(origin, end, "BICYCLE")}
+    if bike.get("minutes") is None:
+        bike["minutes"] = round(router.minutes([origin], [end], "BICYCLE")[0][0], 1)
+    route = [bike]
+    if chosen and chosen[1] >= PARK_DOOR_M:
+        walk = StraightLineRouter().minutes([end], [destination], "WALK")[0][0]
+        route.append({"mode": "WALK", "minutes": round(walk, 1), **router.leg(end, destination, "WALK")})
+    minutes = round(sum(leg["minutes"] for leg in route), 1)
+    return {
+        "mode": "own_bike",
+        "route": route,
+        "total_minutes": minutes,
+        "expected_minutes": minutes,
+        "parking": {
+            "chosen": parking.spot_json(*chosen) if chosen else None,
+            "options": [parking.spot_json(s, m) for s, m in near],
+            "searched_meters": round(parking.NEAR_M),
+        },
+        "router": router.name,
+        "leave_in_minutes": leave_in,
+    }
 
 
 def end_route(feed: LiveFeed, router, start: Point, station_id: str, destination: Point) -> dict:

@@ -16,8 +16,8 @@ from flask import Flask, jsonify, request, send_from_directory
 
 from app import budget, checkins, db, roads, share
 from app.live import feed
-from app.planner import (MAX_LEAVE_IN_MIN, check_reroute, end_route, plan_trip, recheck_start,
-                         reroute_start, walk_route)
+from app.planner import (MAX_LEAVE_IN_MIN, check_reroute, end_route, own_bike_route, plan_trip,
+                         recheck_start, reroute_start, walk_route)
 from app.route_options import OptionsRouter, parse_options
 from app.routing import geocode, geocode_place_id, get_router, google_key, meters_between, suggest
 from app.weather import attach_weather
@@ -340,6 +340,46 @@ def plan():
     if "error" in result:
         return jsonify(result), 404
     attach_weather(result, origin, destination, time.time() + leave_in * 60 if leave_in else None)
+    result["origin"] = {"lat": origin[0], "lon": origin[1], "label": origin_label}
+    result["destination"] = {"lat": destination[0], "lon": destination[1], "label": dest_label}
+    return jsonify(result)
+
+
+@app.post("/api/own-bike")
+def own_bike():
+    """My bike mode: origin / destination as /api/plan takes them -> ride to bike parking near the
+    destination, then walk (or ride to the door when there is none). Same route_options and leave_in as
+    /api/plan; park_id picks another spot from the plan's parking options. Needs no Citi Bike feed, so
+    it works while the feed is down. Also used mid-ride to reroute from the rider's position when they
+    leave the route."""
+    if _rate_limited():
+        return jsonify(error="Too many requests; wait a minute."), 429
+    body = _body()
+    try:
+        router = _options_router(body)
+    except ValueError as exc:
+        return _bad_options(exc)
+    try:
+        leave_in = _leave_in(body)
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    try:
+        origin, origin_label = _place(body.get("origin"))
+        destination, dest_label = _place(body.get("destination"))
+    except PlaceNotFound as exc:
+        return jsonify(error=str(exc)), 404
+    except (KeyError, TypeError, ValueError) as exc:
+        return jsonify(error=f"Send a start and a destination ({exc})."), 400
+    except Exception as exc:
+        return jsonify(error=f"Address lookup failed: {exc}"), 502
+    park_id = body.get("park_id")
+    if park_id is not None and (isinstance(park_id, bool) or not isinstance(park_id, int) or park_id < 0):
+        return jsonify(error="park_id must be a spot id from the plan"), 400
+    result = own_bike_route(router, origin, destination, leave_in, park_id=park_id)
+    if "error" in result:
+        return jsonify(result), 400
+    if body.get("weather", True) is not False:   # a mid-ride reroute skips the forecast
+        attach_weather(result, origin, destination, time.time() + leave_in * 60 if leave_in else None)
     result["origin"] = {"lat": origin[0], "lon": origin[1], "label": origin_label}
     result["destination"] = {"lat": destination[0], "lon": destination[1], "label": dest_label}
     return jsonify(result)

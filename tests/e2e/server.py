@@ -8,8 +8,10 @@ test set the scenario and move the fake clock:
     POST /__test/advance   {"minutes": 3}
     GET  /__test/route-options   the route options each bike leg was planned with, oldest first
 
-One extra scenario field, only here: "road_notes": [{kind, text}, ...] makes every bike leg come back
+Extra scenario fields, only here: "road_notes": [{kind, text}, ...] makes every bike leg come back
 checked with those notes (the fake world has no Google, so route options can't pick a real route).
+"parking": [[lat, lon, kind, count, label], ...] is the bike parking My bike can use (default: none, so
+the real NYC racks in app/roads/parking.json never change a screen test).
 
 Run by Playwright (playwright.config.js). Listens on 127.0.0.1 only.
 """
@@ -30,7 +32,7 @@ import pytest  # noqa: E402  (for MonkeyPatch: patches are undone when a new sce
 import yaml  # noqa: E402
 from flask import jsonify, request  # noqa: E402
 
-from app import main, route_options  # noqa: E402
+from app import main, parking, route_options  # noqa: E402
 from ride_runner import CITIES, RIDES, Rider  # noqa: E402
 
 if not (ROOT / "frontend" / "dist" / "index.html").is_file():
@@ -59,6 +61,7 @@ def use(spec: dict) -> None:
                 return real(inner, a, b, options, roads, when)
             return {**inner.leg(a, b, "BICYCLE"), "checked": True, "road_notes": notes}
         mp.setattr(route_options, "choose_bike_leg", bike_leg)
+        mp.setattr(parking, "_parking", parking.parse({"spots": spec.get("parking") or []}))
 
 
 @main.app.post("/__test/scenario")

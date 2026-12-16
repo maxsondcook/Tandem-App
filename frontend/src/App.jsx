@@ -98,6 +98,121 @@ function saveOptions(o) {
   try { localStorage.setItem(OPTIONS_KEY, JSON.stringify(o)); } catch { /* blocked: this visit only */ }
 }
 
+// Citi Bike or My bike: remembered on this device, like the route options. My bike plans one bike leg
+// door to door (POST /api/own-bike): no docks, no odds, the same route options and directions.
+const MODE_KEY = "tandem.rideMode";
+const RIDE_MODES = [["citibike", "Citi Bike"], ["own", "My bike"]];
+
+function loadMode() {
+  try { if (localStorage.getItem(MODE_KEY) === "own") return "own"; } catch { /* blocked: default */ }
+  return "citibike";
+}
+
+function saveMode(m) {
+  try { localStorage.setItem(MODE_KEY, m); } catch { /* blocked: this visit only */ }
+}
+
+const isOwn = (p) => p?.mode === "own_bike";
+
+// My bike: where the ride ends (the bike parking, or the door when there is none), in the shape the spoken
+// guide and the share link take for a dock.
+const ownPark = (p) => p.parking?.chosen || null;
+const ownEnd = (p) => ownPark(p)
+  || { name: p.destination?.label || "your destination", lat: p.destination?.lat, lon: p.destination?.lon };
+const ownDots = (p, origin) => [
+  [origin || p.origin, "start", "Start"],
+  ...(ownPark(p) ? [[ownPark(p), "drop", `Park: ${ownPark(p).name}`]] : []),
+  [p.destination, "dest", "Destination"],
+];
+const arrivedLabel = (p) => `You've arrived at ${p.destination?.label || "your destination"}`;
+// The legs of a My bike route, ready to navigate: ride to the parking (lock up), then walk.
+const ownLegs = (p, route = p.route) => route.map((leg, k) => prepLeg(
+  leg,
+  k === route.length - 1 ? arrivedLabel(p) : `Lock your bike: ${ownPark(p)?.name || "bike parking"}`,
+));
+
+// The 3 nearest bike parking spots on a My bike plan: the chosen one first in the route, the others a tap away.
+function ParkingPicker({ parking, destName, loadingId, onPick }) {
+  if (!parking) return null;
+  if (!parking.options?.length) {
+    return (
+      <p id="no-parking" className="park-none">
+        No public bike parking within {parking.searched_meters} m of {destName}. The route goes to the door.
+      </p>
+    );
+  }
+  return (
+    <div id="parking-picker" role="radiogroup" aria-label="Where to lock your bike">
+      {parking.options.map((s, k) => {
+        const chosen = s.id === parking.chosen?.id;
+        return (
+          <button
+            type="button"
+            key={s.id}
+            role="radio"
+            aria-checked={chosen}
+            className={`dock park-option${chosen ? " chosen" : ""}`}
+            disabled={loadingId != null}
+            onClick={() => !chosen && onPick(s)}
+          >
+            <span className="dock-radio"><Check size={12} strokeWidth={3.2} aria-hidden="true" /></span>
+            <span className="dock-main">
+              <span className="dock-name">
+                {s.name}
+                {k === 0 ? <span className="badge">Nearest</span> : null}
+              </span>
+              <span className="dock-sub">
+                {loadingId === s.id ? "Loading route…" : `${s.meters_to_destination} m from ${destName}`}
+              </span>
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+// The friend's page never gets the start address (app/share.py). A Citi Bike share leaves out the first
+// walk; a My bike ride starts at the door, so the line shown to the friend skips its first 150 m.
+const SHARE_HIDE_START_M = 150;
+
+function hideStart(legs) {
+  if (!legs?.length) return legs;
+  const [first, ...rest] = legs;
+  const pts = first.path || [];
+  let k = 1;
+  for (let acc = 0; k < pts.length - 1; k++) {
+    acc += meters(pts[k - 1], pts[k]);
+    if (acc >= SHARE_HIDE_START_M) break;
+  }
+  return [{ ...first, path: pts.length > 2 ? pts.slice(k) : pts.slice(-1) }, ...rest];
+}
+
+function RideMode({ value, onChange, disabled }) {
+  return (
+    <div id="ride-mode" className="leave-row">
+      <Bike size={16} aria-hidden="true" />
+      <span className="leave-label" id="ride-mode-label">Ride</span>
+      <div className="segmented leave-choices" role="radiogroup" aria-labelledby="ride-mode-label">
+        {RIDE_MODES.map(([k, label]) => (
+          <button
+            type="button"
+            key={k}
+            id={`mode-${k}`}
+            role="radio"
+            aria-checked={value === k}
+            className={value === k ? "chosen" : undefined}
+            disabled={disabled}
+            onClick={() => value !== k && onChange(k)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // A saved destination stays on this device. Keep the resolved place/coordinates with its label so
 // "To home" does not have to geocode the address again.
 const HOME_KEY = "tandem.home";
@@ -713,7 +828,7 @@ function saveRide(t, n, speed) {
       savedAt: Date.now(),
       speed,
       trip: { base: t.base, plan: t.plan, end: t.end, destination: t.destination, fields: t.fields, ends: t.ends },
-      nav: { legs: n.legs, i: n.i, d: n.d, origin: n.origin, reported: n.reported, answered: n.answered },
+      nav: { legs: n.legs, i: n.i, d: n.d, origin: n.origin, reported: n.reported, answered: n.answered, version: n.version },
     }));
   } catch { /* storage full or blocked (private mode): the ride just isn't resumable */ }
 }
@@ -783,6 +898,8 @@ export default function App() {
   const [loadingWalk, setLoadingWalk] = useState(false);
   const [mapStatus, setMapStatus] = useState("loading");
   const [routeOptions, setRouteOptions] = useState(loadOptions);
+  const [rideMode, setRideMode] = useState(loadMode);   // "citibike" | "own" (My bike)
+  const [loadingPark, setLoadingPark] = useState(null); // My bike: the parking spot being switched to
   const [home, setHome] = useState(loadHome);
   const [homeNotice, setHomeNotice] = useState("");
   const [savedPlaces, setSavedPlaces] = useState(loadPlaces);
@@ -818,6 +935,7 @@ export default function App() {
   const wakeGen = useRef(0);
   const gpsRef = useRef(() => {});
   const optionsRef = useRef(routeOptions);
+  const modeRef = useRef(rideMode);
   const shareRef = useRef(sharing);
   const shareSent = useRef({ at: 0, route: "" });   // when a position last went out, and for which route
   const lastFix = useRef(null);                     // the last GPS position on a real ride
@@ -826,6 +944,7 @@ export default function App() {
   shareRef.current = sharing;
   speedRef.current = speed;
   optionsRef.current = routeOptions;
+  modeRef.current = rideMode;
   leaveRef.current = leaveIn;
 
   function say(line) {
@@ -980,6 +1099,11 @@ export default function App() {
   }
 
   function showPlan(p, end = p.end_dock) {
+    if (isOwn(p)) {
+      setLink(gmapsHref(p.origin, p.destination));
+      drawRoute(mapEl.current, ownDots(p), p.route);
+      return;
+    }
     setLink(gmapsHref(p.start_dock, end));
     drawRoute(mapEl.current, dotsFor(p, end, p.origin), p.route);
   }
@@ -1193,6 +1317,13 @@ export default function App() {
     // A mid-ride reroute changed only the dock the rider was heading to (its time was from where they
     // were then). Back on the plan, show the trip as planned again, so the dock, its bike time and the
     // turns all match.
+    if (isOwn(trip.current?.plan)) {
+      // My bike: back to the route as planned (a mid-ride reroute started from where the rider was).
+      const p = trip.current.plan;
+      guideRef.current = createGuide(p.route[0], ownEnd(p));
+      showPlan(p);
+      return;
+    }
     if (trip.current?.plan) trip.current.end = trip.current.plan.end_dock;
     if (trip.current?.plan?.route?.[1]) {
       guideRef.current = createGuide(trip.current.plan.route[1], trip.current.end);
@@ -1235,13 +1366,31 @@ export default function App() {
     setWalking(false);
     try {
       const lead = leaveRef.current;
-      const p = await post("/api/plan", {
+      const own = modeRef.current === "own";
+      const p = await post(own ? "/api/own-bike" : "/api/plan", {
         route_options: optionsRef.current,
         origin: start,
         destination: dest,
         ...(lead ? { leave_in: lead } : {}),
       });
       p.planned_at = Date.now();
+      if (isOwn(p)) {
+        trip.current = {
+          base: p,
+          plan: p,
+          end: null,
+          destination: { lat: p.destination.lat, lon: p.destination.lon },
+          routes: {},
+          fields,
+          ends,
+          plannedAt: p.planned_at,
+        };
+        guideRef.current = createGuide(p.route[0], ownEnd(p));
+        setDockArrived(false);
+        revealPlan.current = true;
+        setPlan(p);
+        return;
+      }
       trip.current = {
         base: p,
         plan: p,
@@ -1348,6 +1497,43 @@ export default function App() {
     if (trip.current && !navigating && !busy) onSubmit();
   }
 
+  // Citi Bike or My bike: save it, and re-plan the trip on screen that way (not during a ride).
+  function changeMode(m) {
+    setRideMode(m);
+    modeRef.current = m;
+    saveMode(m);
+    if (trip.current && !navigating) onSubmit();
+  }
+
+  // My bike: the rider picked another bike parking spot. Plan the same trip again, ending there.
+  async function pickParking(spot) {
+    const t = trip.current;
+    if (!t || !isOwn(t.plan) || navigating || loadingPark != null) return;
+    setLoadingPark(spot.id);
+    setError("");
+    try {
+      const lead = t.plan.leave_in_minutes;
+      const p = await post("/api/own-bike", {
+        route_options: optionsRef.current,
+        origin: t.plan.origin,
+        destination: t.plan.destination,
+        park_id: spot.id,
+        ...(lead ? { leave_in: lead } : {}),
+      });
+      if (trip.current !== t) return;
+      stopNav();   // a live share was for the old route
+      p.planned_at = t.plan.planned_at;
+      trip.current = { ...t, base: p, plan: p };
+      guideRef.current = createGuide(p.route[0], ownEnd(p));
+      showPlan(p);
+      setPlan(p);
+    } catch (err) {
+      setError(`Couldn't switch the parking: ${err.message}`);
+    } finally {
+      setLoadingPark(null);
+    }
+  }
+
   // A route option changed: save it, and re-plan the trip on screen with it (not during a ride).
   function changeOptions(o) {
     setRouteOptions(o);
@@ -1398,6 +1584,10 @@ export default function App() {
     const n = nav.current;
     const t = trip.current;
     const legs = n.legs.map((l, k) => ({ ...l, done: k < n.i || l.done }));
+    if (n.own) {
+      drawRoute(mapEl.current, ownDots(t.plan, n.origin), legs, { fit: false });
+      return;
+    }
     drawRoute(
       mapEl.current,
       dotsFor(
@@ -1678,8 +1868,8 @@ export default function App() {
 
     // Within ~40 m of the pick-up or drop-off dock: wait there for "Got a bike" / "No bike" or
     // "End ride" / "Dock is full" (the simulation stands still until the rider taps one).
-    const dockId = n.i === 0 ? trip.current.plan.start_dock.station_id : trip.current.end.station_id;
-    if (n.i < 2 && !n.atDock && n.answered !== dockId && !n.busy && !n.dockFull && leg.total - n.d < 40) {
+    const dockId = n.own ? null : n.i === 0 ? trip.current.plan.start_dock.station_id : trip.current.end.station_id;
+    if (!n.own && n.i < 2 && !n.atDock && n.answered !== dockId && !n.busy && !n.dockFull && leg.total - n.d < 40) {
       n.d = Math.max(0, leg.total - 40);
       n.atDock = true;
       setNearDock(n.i === 0 ? "pick" : "drop");
@@ -1714,10 +1904,10 @@ export default function App() {
       return base;
     });
 
-    if (n.i === 0 && !n.atDock && !n.busy && !n.checkingStart && now - n.lastStartCheck > START_CHECK_MS) {
+    if (!n.own && n.i === 0 && !n.atDock && !n.busy && !n.checkingStart && now - n.lastStartCheck > START_CHECK_MS) {
       checkStart();
     }
-    if (leg.mode === "BICYCLE" && !n.checking && (now - n.lastCheck > 15000 || n.pretendFull || n.dockFull)) {
+    if (!n.own && leg.mode === "BICYCLE" && !n.checking && (now - n.lastCheck > 15000 || n.pretendFull || n.dockFull)) {
       checkDock();
     }
     if (leg.mode === "BICYCLE") {
@@ -1733,6 +1923,26 @@ export default function App() {
   // saved: a ride brought back from localStorage after a reload.
   function createNav(saved) {
     const t = trip.current;
+    if (isOwn(t?.plan) && t.plan.route?.length) {
+      // My bike: one bike leg to the destination; no dock checks or dock buttons.
+      const p = t.plan;
+      return {
+        own: true,
+        version: saved ? saved.nav.version || 0 : 0,   // bumps on each reroute (Share my ETA sends the new line)
+        legs: saved ? saved.nav.legs : ownLegs(p),
+        i: 0,
+        d: saved ? saved.nav.d : 0,
+        last: performance.now(),
+        lastSave: 0,
+        checking: false,
+        atDock: false,
+        busy: false,
+        reported: [],
+        answered: null,
+        rerouteUntil: 0,
+        origin: saved ? saved.nav.origin : p.origin,
+      };
+    }
     if (!t?.plan?.route || t.plan.route.length < 3) return null;
     const p = t.plan;
     return {
@@ -1775,7 +1985,46 @@ export default function App() {
     const n = nav.current;
     if (n && !n.checking) {
       n.pos = pos;
-      checkDock();
+      if (n.own) ownReroute();
+      else checkDock();
+    }
+  }
+
+  // My bike, off the route: a new route from where the rider is, with the same route options.
+  async function ownReroute() {
+    const n = nav.current;
+    const t = trip.current;
+    if (!n?.pos || !t?.plan) return;
+    n.checking = true;
+    try {
+      const r = await post("/api/own-bike", {
+        route_options: optionsRef.current,
+        origin: { lat: n.pos[0], lon: n.pos[1] },
+        destination: t.plan.destination,
+        ...(ownPark(t.plan) ? { park_id: ownPark(t.plan).id } : {}),
+        weather: false,
+      });
+      if (nav.current !== n) return;
+      const leg = r.route?.[0];
+      if (!leg) return;
+      const now = { ...t.plan, parking: r.parking };
+      n.legs = ownLegs(now, r.route);
+      n.i = 0;
+      n.d = 0;
+      n.version = (n.version || 0) + 1;
+      n.rerouteUntil = performance.now() + 3500;
+      setBanner((b) => ({ ...(b || {}), reroute: true, arrow: "reroute", dist: "Rerouting", text: "New route from here.", then: "" }));
+      logLine("Off the route: new route from here.", "reroute");
+      logRedNotes(leg);
+      guideRef.current = createGuide(leg, ownEnd(now));
+      say(routeRerouteLine(guideRef.current));
+      redrawNav();
+      setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, t.plan.destination));
+      saveRide(t, n, speedRef.current);
+    } catch (err) {
+      if (nav.current === n) logLine(`Couldn't find a new route: ${err.message}`);
+    } finally {
+      if (nav.current) nav.current.checking = false;
     }
   }
 
@@ -1790,7 +2039,9 @@ export default function App() {
     if (saved || !nav.current) nav.current = createNav(saved);
     if (!nav.current) return;
     if (!guideRef.current || guideRef.current.arrived) {
-      guideRef.current = createGuide(t.plan.route[1], t.end);
+      guideRef.current = nav.current.own
+        ? createGuide(nav.current.legs[0], ownEnd(t.plan))
+        : createGuide(t.plan.route[1], t.end);
     }
     setLog([]);
     setNavigating(true);
@@ -1800,7 +2051,7 @@ export default function App() {
     logLine(saved ? "Ride resumed after the page reloaded." : "Navigation started.");
     if (saved) {
       redrawNav();
-      setLink(gmapsHref(t.plan.start_dock, t.end));
+      setLink(nav.current.own ? gmapsHref(t.plan.origin, t.plan.destination) : gmapsHref(t.plan.start_dock, t.end));
     } else {
       say(routeStartLine(guideRef.current));
     }
@@ -1834,12 +2085,19 @@ export default function App() {
 
   // ---- Share my ETA (share.js; the friend's page is ShareView.jsx) ----
 
-  const routeKey = () => `${trip.current?.plan?.start_dock?.station_id}>${trip.current?.end?.station_id}`;
+  // The friend's "Biking to ...": the drop-off dock, or on My bike the parking spot (or the destination).
+  const shareEnd = (t) => (isOwn(t.plan) ? ownPark(t.plan) : t.end || t.plan.end_dock);
 
-  // The route as the rider will follow it now, and where on it they are.
+  const routeKey = () => (isOwn(trip.current?.plan)
+    ? `own>${nav.current?.version || 0}`
+    : `${trip.current?.plan?.start_dock?.station_id}>${trip.current?.end?.station_id}`);
+
+  // The route as the rider will follow it now, and where on it they are. My bike: the friend's line
+  // leaves out the start of the very first route (the rider's door); a reroute starts mid-ride.
   function shareRoute() {
     const n = nav.current;
-    return n?.legs?.length ? { legs: n.legs, leg: n.i } : { legs: trip.current?.plan?.route || [], leg: 0 };
+    const r = n?.legs?.length ? { legs: n.legs, leg: n.i } : { legs: trip.current?.plan?.route || [], leg: 0 };
+    return isOwn(trip.current?.plan) && !n?.version ? { ...r, legs: hideStart(r.legs) } : r;
   }
 
   function secondsLeftNow() {
@@ -1863,7 +2121,7 @@ export default function App() {
     const t = trip.current;
     const body = { lat: pos[0], lon: pos[1], ...extra };
     if (rerouted && t?.plan) {
-      Object.assign(body, routeUpdate({ ...shareRoute(), startDock: t.plan.start_dock, endDock: t.end }), extra.leg == null ? {} : { leg: extra.leg });
+      Object.assign(body, routeUpdate({ ...shareRoute(), startDock: t.plan.start_dock, endDock: shareEnd(t) }), extra.leg == null ? {} : { leg: extra.leg });
     }
     sendPosition(s, body).then((result) => {
       if (shareRef.current !== s || (result !== "ended" && result !== "arrived")) return;
@@ -1876,7 +2134,7 @@ export default function App() {
   }
 
   async function handOver(s) {
-    const text = `Follow my Citi Bike ride live. I should get there around ${clock(secondsLeftNow() / 60)}.`;
+    const text = `Follow my ${isOwn(trip.current?.plan) ? "bike" : "Citi Bike"} ride live. I should get there around ${clock(secondsLeftNow() / 60)}.`;
     const how = await offerLink(shareUrl(s), text);
     setShareMsg(how === "copied" ? "Link copied. Paste it to whoever you're meeting."
       : how === "shared" ? "Link sent. It stops working when you arrive."
@@ -1894,7 +2152,7 @@ export default function App() {
         ...shareRoute(),
         destination: t.plan.destination,
         startDock: t.plan.start_dock,
-        endDock: t.end || t.plan.end_dock,
+        endDock: shareEnd(t),
         arriveAt: Date.now() / 1000 + secondsLeftNow(),
         simulated: !!n?.timer,
         position: n?.timer ? n.pos : lastFix.current,
@@ -1932,6 +2190,7 @@ export default function App() {
 
   const end = trip.current?.end || plan?.end_dock;
   const base = trip.current?.base || plan;
+  const own = isOwn(plan);   // My bike: one bike leg, no docks
   // Server order: the suggested dock, then the rest best first (expected time; near-ties by %, then walk).
   // Each dock once, whatever the server sends (a dock listed twice showed two "Suggested" ticks).
   const endDocks = base
@@ -2207,6 +2466,7 @@ export default function App() {
                 </div>
               </div>
             ) : null}
+            <RideMode value={rideMode} onChange={changeMode} disabled={navigating} />
             <LeaveWhen value={leaveIn} onChange={changeLeave} disabled={navigating} />
             <RouteOptions value={routeOptions} onChange={changeOptions} locked={navigating} />
             <div className="search-cta">
@@ -2214,7 +2474,7 @@ export default function App() {
                 {busy ? (
                   <>
                     <LoaderCircle size={18} className="spin" aria-hidden="true" />
-                    Checking docks…
+                    {rideMode === "own" ? "Finding your route…" : "Checking docks…"}
                   </>
                 ) : (
                   <>
@@ -2349,6 +2609,32 @@ export default function App() {
                 </div>
               ) : null}
 
+              {own ? (
+                <div id="overview" className="card summary own-bike" hidden={navigating}>
+                  {navigating ? null : <WeatherNote weather={base.weather} />}
+                  {leaveAt ? (
+                    <p id="leave-at" className="leave-at">
+                      <Clock3 size={16} aria-hidden="true" />
+                      <span>
+                        <strong>Leaving at {atClock(leaveAt)}</strong>
+                        The weather is for then.
+                      </span>
+                    </p>
+                  ) : null}
+                  <div className="eta-row">
+                    <p id="eta">
+                      <span className="eyebrow">Arrive around</span>
+                      <Time value={arrive(plan.total_minutes)} />
+                    </p>
+                    <div className="eta-total">
+                      <strong>{mins(plan.total_minutes)}</strong>
+                      <span>on your bike</span>
+                    </div>
+                  </div>
+                  <JourneyBar legs={route.map((leg) => ({ mode: leg.mode, minutes: leg.minutes }))} />
+                  <SaveTrip ends={trip.current?.ends} trips={trips} onSave={saveTrip} />
+                </div>
+              ) : (
               <div id="overview" className="card summary" hidden={navigating || walking}>
                 {navigating || walking ? null : <WeatherNote weather={base.weather} />}
                 {leaveAt ? (
@@ -2381,8 +2667,9 @@ export default function App() {
                 <RideFee fee={end.ride_fee} />
                 <SaveTrip ends={trip.current?.ends} trips={trips} onSave={saveTrip} />
               </div>
+              )}
 
-              {walking || route.length < 3 ? null : (
+              {walking || (!own && route.length < 3) ? null : (
                 <div id="share-eta" className={`card share-eta${sharing ? " is-live" : ""}`}>
                   <div className="share-eta-row">
                     <div className="share-eta-copy">
@@ -2501,7 +2788,8 @@ export default function App() {
                   ) : null}
                   <div className="map-legend" aria-hidden="true">
                     <span><i className="lg lg-start" />Start</span>
-                    {walking ? null : (
+                    {own && plan.parking?.chosen ? <span><i className="lg lg-drop">P</i>Bike parking</span> : null}
+                    {walking || own ? null : (
                       <>
                         <span><i className="lg lg-pick"><Bike size={9} strokeWidth={3} /></i>Pick up</span>
                         <span><i className="lg lg-drop">P</i>Drop off</span>
@@ -2550,6 +2838,28 @@ export default function App() {
                 </div>
               ) : null}
 
+              {own ? (
+                <section className="card itinerary" hidden={navigating} aria-labelledby="route-title">
+                  <div className="card-head">
+                    <h3 className="card-title" id="route-title">Your route</h3>
+                    <span className="card-meta">{route.length > 1 ? "Ride · lock up · walk" : "Ride"}</span>
+                  </div>
+                  <ol id="steps" className="timeline">
+                    <Step
+                      mode="BICYCLE"
+                      verb={`Bike ${mins(route[0]?.minutes)} to`}
+                      place={plan.parking?.chosen?.name || destName}
+                      turns={route[0]?.steps}
+                    >
+                      <RoadNotes leg={route[0]} />
+                      <ParkingPicker parking={plan.parking} destName={destName} loadingId={loadingPark} onPick={pickParking} />
+                    </Step>
+                    {route[1] ? (
+                      <Step mode="WALK" last verb={`Walk ${mins(route[1].minutes)} to`} place={destName} turns={route[1].steps} />
+                    ) : null}
+                  </ol>
+                </section>
+              ) : (
               <section className="card itinerary" hidden={navigating || walking} aria-labelledby="route-title">
                 <div className="card-head">
                   <h3 className="card-title" id="route-title">Your route</h3>
@@ -2587,6 +2897,7 @@ export default function App() {
                   />
                 </ol>
               </section>
+              )}
 
               {import.meta.env.DEV ? (
                 <button
@@ -2625,7 +2936,7 @@ export default function App() {
                   type="button"
                   id="fill-dock"
                   className="btn btn-secondary btn-sm"
-                  hidden={!navigating || arrived}
+                  hidden={!navigating || arrived || own}
                   onClick={() => {
                     const n = nav.current;
                     if (!n) return;

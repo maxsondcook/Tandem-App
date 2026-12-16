@@ -545,3 +545,19 @@ def test_broken_docks_and_bikes_reach_the_plan():
     plan = plan_trip(f, StraightLineRouter(), ORIGIN, DEST)
     assert plan["end_dock"]["station_id"] == "E1" and plan["end_dock"]["docks_disabled"] == 3
     assert plan["start_dock"]["station_id"] == "S1" and plan["start_dock"]["bikes_disabled"] == 4
+
+
+def test_the_chosen_drop_off_is_not_listed_again_when_the_route_changes_its_ride_time():
+    """The checked bike route (route options) can come back with its own ride time; the chosen dock is then
+    a copy, and it was listed a second time among the other docks (two "Suggested" ticks on screen)."""
+    class RouteWithItsOwnTime(StraightLineRouter):
+        def leg(self, a, b, mode):
+            leg = super().leg(a, b, mode)
+            return {**leg, "minutes": 42.0} if mode == "BICYCLE" else leg
+
+    f = make_feed(S1=(3, 5), E1=(5, 12), E2=(5, 12))
+    plan = plan_trip(f, RouteWithItsOwnTime(), ORIGIN, DEST, NOW, chance_fn=fixed(), bike_fn=fixed())
+    chosen = plan["end_dock"]["station_id"]
+    others = [d["station_id"] for d in plan["other_end_docks"]]
+    assert plan["route"][1]["minutes"] == 42.0
+    assert chosen not in others and len(others) == len(set(others))

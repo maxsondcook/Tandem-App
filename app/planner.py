@@ -367,7 +367,10 @@ def plan_trip(feed: LiveFeed, router, origin: Point, destination: Point, now: fl
         ],
         "start_dock": _start_json(starts, i, e, rs, walk_all, feed, now),
         "end_dock": _end_json(end, feed, now),
-        "other_end_docks": [_end_json(x, feed, now) for x in _ranked(rated[r]) if x is not end],   # best first
+        # Best first, without the chosen dock. By station id: _bike_leg may have replaced `end` with a copy
+        # carrying the chosen route's ride time, and then an identity check let it through twice.
+        "other_end_docks": [_end_json(x, feed, now) for x in _ranked(rated[r])
+                            if x.station.station_id != end.station.station_id],
         "total_minutes": round(total, 1),
         "expected_minutes": round(expected, 1),
         "at_risk": all(_under(x.est.chance, AT_RISK) for x in rated[r]),

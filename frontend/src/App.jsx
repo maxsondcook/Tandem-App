@@ -1921,8 +1921,10 @@ export default function App() {
   const end = trip.current?.end || plan?.end_dock;
   const base = trip.current?.base || plan;
   // Server order: the suggested dock, then the rest best first (expected time; near-ties by %, then walk).
+  // Each dock once, whatever the server sends (a dock listed twice showed two "Suggested" ticks).
   const endDocks = base
     ? [base.end_dock, ...(base.other_end_docks || []), ...(base.sure_end_dock ? [base.sure_end_dock] : [])]
+        .filter((d, i, all) => all.findIndex((x) => x.station_id === d.station_id) === i)
     : [];
   const destName = plan?.destination.label || "your destination";
   const route = plan?.route || [];

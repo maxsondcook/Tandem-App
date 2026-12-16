@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tandem - Model v2 summary</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=block" rel="stylesheet">
+<style>
+  /* Tandem v5 design system: black and white, IBM Plex Sans. Text is only ever ink or paper.
+     Color appears only where it carries data (the odds colors). No gradients, no colored edge bars. */
+  :root {
+    --paper: #FFFFFF;
+    --fog:   #F5F5F3;
+    --stone: #EBEAE6;
+    --hair:  #E3E2DD;
+    --seam:  #CBCAC3;
+    --ink:   #0B0B0C;
+    --good:  #12805A;   /* Park */
+    --poor:  #D93A22;   /* Signal */
+    --band:  #0B0B0C;   /* inverted panel */
+    --band-ink: #FFFFFF;
+    --band-line: rgba(255,255,255,0.16);
+    --hatch: #0B0B0C;
+  }
+
+  @page { size: 1920px 1080px; margin: 0; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: var(--paper);
+               -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "IBM Plex Sans", Arial, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+  .mono { font-family: "IBM Plex Mono", ui-monospace, monospace; font-feature-settings: "zero" 0; }
+
+  .slide { position: relative; width: 1920px; height: 1080px; padding: 72px 96px 0; }
+
+  /* ---------- masthead ---------- */
+  .mast { display: flex; align-items: center; justify-content: space-between;
+          padding-bottom: 20px; border-bottom: 2px solid var(--ink); }
+  .brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 22px; letter-spacing: -0.01em; }
+  .brand .mark { width: 28px; height: 28px; border-radius: 8px; background: var(--ink); position: relative; }
+  .brand .mark::before, .brand .mark::after { content: ""; position: absolute; top: 12px; width: 9px; height: 9px;
+          border: 2px solid var(--paper); border-radius: 50%; }
+  .brand .mark::before { left: 3px; } .brand .mark::after { right: 3px; }
+  .mast .meta { display: flex; gap: 36px; font-size: 15px; letter-spacing: 0.02em; }
+  .mast .meta b { font-weight: 600; }
+
+  /* ---------- grid ---------- */
+  .grid { display: grid; grid-template-columns: 1048px 1fr; column-gap: 88px; margin-top: 40px; }
+  .grid > section { display: flex; flex-direction: column; }
+
+  /* ---------- headline ---------- */
+  .kicker { font-size: 15px; letter-spacing: 0.02em; margin-bottom: 18px; }
+  .kicker span { display: inline-block; background: var(--ink); color: var(--paper); padding: 4px 9px; border-radius: 4px; margin-right: 10px; font-weight: 600; }
+  h1 { font-weight: 600; font-size: 60px; line-height: 1.02; letter-spacing: -0.035em; }
+  h1 em { font-style: normal; font-weight: 400; }
+
+  /* ---------- chart ---------- */
+  .chart { margin-top: 48px; }
+  .chart-head { display: flex; justify-content: space-between; align-items: baseline;
+                font-size: 15px; padding-bottom: 12px; border-bottom: 1px solid var(--hair); }
+  .chart-head b { font-weight: 600; font-size: 17px; }
+  .row { display: grid; grid-template-columns: 220px 1fr 168px; align-items: center; height: 108px;
+         border-bottom: 1px solid var(--hair); }
+  .row .who { font-size: 19px; font-weight: 600; line-height: 1.2; }
+  .row .who small { display: block; font-weight: 400; font-size: 14px; margin-top: 3px; }
+  .track { position: relative; height: 38px; }
+  .bar { position: absolute; left: 0; top: 0; height: 38px; border-radius: 0 4px 4px 0; }
+  .bar.base { background: repeating-linear-gradient(135deg, var(--hatch) 0 1.5px, transparent 1.5px 7px);
+              box-shadow: inset 0 0 0 1.5px var(--hatch); }
+  .bar.v1 { background: var(--stone); box-shadow: inset 0 0 0 1px var(--seam); }
+  .bar.v2 { background: var(--ink); }
+  .bar .val { position: absolute; left: calc(100% + 14px); top: 50%; transform: translateY(-50%);
+              font-size: 22px; font-weight: 500; white-space: nowrap; }
+  .delta { display: flex; align-items: center; justify-content: flex-end; gap: 9px; font-size: 18px; font-weight: 600; }
+  .delta i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .delta.up i { background: var(--poor); }
+  .delta.down i { background: var(--good); }
+  .delta.ref { font-weight: 400; }
+  .axis { display: grid; grid-template-columns: 220px 1fr 168px; margin-top: 8px; font-size: 13px; }
+  .axis .ticks { position: relative; height: 16px; }
+  .axis .ticks span { position: absolute; transform: translateX(-50%); }
+  .axis .ticks span:first-child { transform: none; }
+
+  /* ---------- facts ---------- */
+  .facts { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: auto; border-top: 2px solid var(--ink); }
+  .fact { padding: 20px 28px 0 0; }
+  .fact + .fact { padding-left: 28px; border-left: 1px solid var(--hair); }
+  .fact .n { font-size: 50px; font-weight: 600; letter-spacing: -0.03em; line-height: 1; display: flex; align-items: baseline; gap: 12px; }
+  .fact .n .from { font-weight: 400; font-size: 26px; text-decoration: line-through; text-decoration-thickness: 1.5px; }
+  .fact .l { font-size: 16px; line-height: 1.4; margin-top: 12px; }
+
+  /* ---------- right column ---------- */
+  .col-head { font-size: 15px; padding-bottom: 12px; border-bottom: 2px solid var(--ink); display: flex; justify-content: space-between; }
+  .col-head b { font-size: 17px; font-weight: 600; }
+  dl.spec { display: grid; grid-template-columns: 48px 1fr; }
+  dl.spec dt, dl.spec dd { padding: 15px 0; border-bottom: 1px solid var(--hair); }
+  dl.spec dt { font-size: 14px; padding-top: 18px; }
+  dl.spec dd { font-size: 17px; line-height: 1.4; }
+  dl.spec dd b { display: block; font-weight: 600; font-size: 19px; margin-bottom: 3px; letter-spacing: -0.01em; }
+  dl.spec .was { text-decoration: line-through; text-decoration-thickness: 1px; }
+
+  .retrain { margin-top: 26px; background: var(--band); color: var(--band-ink); border-radius: 14px; padding: 24px 26px 22px; }
+  .retrain .top { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; }
+  .retrain h2 { font-size: 34px; font-weight: 600; letter-spacing: -0.03em; margin-top: 10px; }
+  .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin: 16px 0 14px; }
+  .week div { height: 40px; border-radius: 6px; border: 1px solid var(--band-line); display: flex; align-items: flex-end;
+              padding: 0 0 6px 8px; font-size: 12px; }
+  .week div.on { background: var(--band-ink); color: var(--band); border-color: var(--band-ink); font-weight: 600; }
+  .retrain p { font-size: 15px; line-height: 1.45; }
+
+  /* ---------- footer ---------- */
+  .foot { position: absolute; left: 96px; right: 96px; bottom: 30px; display: flex; justify-content: space-between; gap: 48px;
+          font-size: 12.5px; line-height: 1.5; padding-top: 14px; border-top: 1px solid var(--hair); }
+  .foot p { max-width: 1340px; }
+</style>
+</head>
+<body>
+<div class="slide">
+
+  <header class="mast">
+    <div class="brand"><div class="mark"></div>Tandem</div>
+    <div class="meta mono"><span><b>Model v2</b> / summary</span><span>Projects in Programming and AI</span><span>Dec 10, 2026</span></div>
+  </header>
+
+  <div class="grid">
+    <!-- LEFT -->
+    <section>
+      <div class="kicker mono"><span>RESULT</span>Free docks when you arrive, 5 to 60 min ahead</div>
+      <h1>v1 lost to the number on the Citi&nbsp;Bike app. <em>v2&nbsp;beats&nbsp;it.</em></h1>
+
+      <div class="chart">
+        <div class="chart-head"><b>Average docks off</b><span class="mono">10 held-out day splits · 44 test days · lower is better</span></div>
+
+        <!-- scale: 0 to 1.2 docks across the track -->
+        <div class="row">
+          <div class="who">Docks now<small>Baseline, what the app shows</small></div>
+          <div class="track"><div class="bar base" style="width:calc(0.899/1.2*100%)"><span class="val mono">0.90</span></div></div>
+          <div class="delta ref mono">baseline</div>
+        </div>
+        <div class="row">
+          <div class="who">v1<small>Linear regression</small></div>
+          <div class="track"><div class="bar v1" style="width:calc(1.096/1.2*100%)"><span class="val mono">1.10</span></div></div>
+          <div class="delta up mono"><i></i>+21% error</div>
+        </div>
+        <div class="row">
+          <div class="who">v2<small>LightGBM trees</small></div>
+          <div class="track"><div class="bar v2" style="width:calc(0.856/1.2*100%)"><span class="val mono" style="font-weight:600">0.86</span></div></div>
+          <div class="delta down mono"><i></i>&minus;4.9% error</div>
+        </div>
+        <div class="axis mono"><span></span>
+          <div class="ticks"><span style="left:0">0</span><span style="left:calc(0.25/1.2*100%)">0.25</span><span style="left:calc(0.5/1.2*100%)">0.50</span><span style="left:calc(0.75/1.2*100%)">0.75</span><span style="left:calc(1/1.2*100%)">1.00</span></div>
+          <span></span></div>
+      </div>
+
+      <div class="facts">
+        <div class="fact"><div class="n mono"><span class="from">85.3%</span>90.9%</div><div class="l">of predictions land within 2 docks of what the rider finds</div></div>
+        <div class="fact"><div class="n mono"><span class="from">0.40</span>0.21</div><div class="l">wasted minutes per trip: arriving full, or turned away from a dock that had room</div></div>
+        <div class="fact"><div class="n mono"><span class="from">34%</span>22%</div><div class="l">of tight trips where the first dock is full, once v2 picks by expected trip time</div></div>
+      </div>
+    </section>
+
+    <!-- RIGHT -->
+    <aside>
+      <div class="col-head"><b>What changed from v1</b><span class="mono">5 changes</span></div>
+      <dl class="spec">
+        <dt class="mono">01</dt><dd><b>Model family</b><span class="was">Linear regression</span> &rarr; gradient boosted trees, 143 of them</dd>
+        <dt class="mono">02</dt><dd><b>Data</b><span class="was">Weekdays 4&ndash;7 PM</span> &rarr; every 5-min snapshot, Oct 14 &ndash; Dec 1, 396M rows</dd>
+        <dt class="mono">03</dt><dd><b>Features</b>Each station&rsquo;s habit at that hour now does 57% of the work, plus 5-min trend, time and day type</dd>
+        <dt class="mono">04</dt><dd><b>Validation</b><span class="was">Random 70/30 rows</span> &rarr; splits by whole day, weekly forward check, bootstrap</dd>
+        <dt class="mono">05</dt><dd><b>Output</b>A dock count &rarr; a % chance of room and an 80% range, same endpoint</dd>
+      </dl>
+
+      <div class="retrain">
+        <div class="top mono"><span>RETRAINING</span><span>GitHub Actions</span></div>
+        <h2>Every Wednesday</h2>
+        <div class="week mono"><div>M</div><div>T</div><div class="on">W</div><div>T</div><div>F</div><div>S</div><div>S</div></div>
+        <p>Ships only if the newest unseen week scores within 15% of a usual week. Weekly because station habits drift with season and weather, and holidays break them.</p>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="foot mono">
+    <p>v2 is &ldquo;model v5&rdquo; in our repo. v1 and baseline scored on all test rows of the 10 splits; v2 vs baseline on a 10% sample of the same days (baseline 0.904 vs 0.899). v2 vs baseline: &minus;0.044 docks, 95% range &minus;0.060 to &minus;0.028. Wasted minutes assume 8 min at a full dock, 3 for a needless reroute.</p>
+    <span>github.com/maxsondcook/tandem-model</span>
+  </footer>
+</div>
+</body>
+</html>

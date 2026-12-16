@@ -347,9 +347,11 @@ def plan():
 
 @app.post("/api/own-bike")
 def own_bike():
-    """My bike mode: origin / destination as /api/plan takes them -> one bike leg, door to door.
-    Same route_options and leave_in as /api/plan. Needs no Citi Bike feed, so it works while the feed
-    is down. Also used mid-ride to reroute from the rider's position when they leave the route."""
+    """My bike mode: origin / destination as /api/plan takes them -> ride to bike parking near the
+    destination, then walk (or ride to the door when there is none). Same route_options and leave_in as
+    /api/plan; park_id picks another spot from the plan's parking options. Needs no Citi Bike feed, so
+    it works while the feed is down. Also used mid-ride to reroute from the rider's position when they
+    leave the route."""
     if _rate_limited():
         return jsonify(error="Too many requests; wait a minute."), 429
     body = _body()
@@ -370,7 +372,10 @@ def own_bike():
         return jsonify(error=f"Send a start and a destination ({exc})."), 400
     except Exception as exc:
         return jsonify(error=f"Address lookup failed: {exc}"), 502
-    result = own_bike_route(router, origin, destination, leave_in)
+    park_id = body.get("park_id")
+    if park_id is not None and (isinstance(park_id, bool) or not isinstance(park_id, int) or park_id < 0):
+        return jsonify(error="park_id must be a spot id from the plan"), 400
+    result = own_bike_route(router, origin, destination, leave_in, park_id=park_id)
     if "error" in result:
         return jsonify(result), 400
     if body.get("weather", True) is not False:   # a mid-ride reroute skips the forecast

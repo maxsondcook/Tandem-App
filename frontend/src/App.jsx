@@ -2193,8 +2193,10 @@ export default function App() {
   const own = isOwn(plan);   // My bike: one bike leg, no docks
   // Server order: the suggested dock, then the rest best first (expected time; near-ties by %, then walk).
   // Each dock once, whatever the server sends (a dock listed twice showed two "Suggested" ticks).
+  // A My bike plan has no docks (no end_dock), so skip missing ones before reading station_id.
   const endDocks = base
     ? [base.end_dock, ...(base.other_end_docks || []), ...(base.sure_end_dock ? [base.sure_end_dock] : [])]
+        .filter(Boolean)
         .filter((d, i, all) => all.findIndex((x) => x.station_id === d.station_id) === i)
     : [];
   const destName = plan?.destination.label || "your destination";

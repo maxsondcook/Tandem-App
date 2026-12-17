@@ -1087,9 +1087,7 @@ label.ro-row { cursor: pointer; }
   .ride-bar .speed { padding: 0 2px 0 8px; }
   .ride-bar .speed select { padding: 0 22px 0 4px; background-position: right 3px center; }
   .ride-bar #start-nav { padding: 0 12px; gap: 6px; font-size: 15px; }
-  .ride-bar #start-nav .tag { padding: 0 6px; font-size: 10.5px; }
 }
-#start-nav .tag { margin-left: 2px; }
 
 .speed {
   display: inline-flex; align-items: center; gap: 2px; height: 54px; padding: 0 4px 0 12px;

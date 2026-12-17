@@ -1,0 +1,19 @@
+name: Rerouted, then the original dock recovers
+covers: [G12]
+story: >
+  Work Corner fills up and the rider is moved to Work Next. A minute later Work Corner has room again
+  (100%) and is 2.3 min faster, so the rider is moved back to it. Decided by the user 2026-12-05: always
+  send the rider to whatever is fastest, even if that means switching back.
+
+feed:
+  2: {E1: [20, 0]}
+  3: {E1: [5, 10]}
+chances:
+  2: {E1: 0}
+  3: {E1: 100}
+steps:
+  - plan: {from: home, to: work}
+    expect: {end_dock: E1}
+  - walk_to_bike:
+  - ride:
+    expect: {reroutes: [E2, E1], arrived_at: E1}

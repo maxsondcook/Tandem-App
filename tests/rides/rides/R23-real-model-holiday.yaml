@@ -1,0 +1,17 @@
+name: Christmas Day with the real model
+covers: [K4]
+story: >
+  The real model v5 (not made-up %) plans and reroutes a whole ride at this time. Every plan and reroute
+  must still follow the rules (plain %, real docks, minutes that add up), whatever the model says.
+model: v5
+start_time: "2026-12-25 11:00"
+feed:
+  2: {E1: [18, 2]}
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 200}
+  - walk_to_bike:
+  - ride:
+    expect: {check_failures: 0}
+  - walk_to_destination:
+    expect: {arrived: true}

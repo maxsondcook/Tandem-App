@@ -1,0 +1,10 @@
+name: A dock is missing from the feed
+covers: [K7, B12]
+story: >
+  Work Corner is in the station list but Citi Bike stopped sending its status (removed, or a feed glitch).
+  The plan never uses it.
+feed:
+  0: {E1: gone}
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 200, end_dock: E2}

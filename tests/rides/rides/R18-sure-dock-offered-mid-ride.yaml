@@ -1,0 +1,19 @@
+name: Mid-ride, the dock drops very low and the rider is moved to a farther, sure dock
+covers: [G2, G8]
+story: >
+  The rider heads to Work Corner (100%). Three minutes in, it and the two docks next to it drop to
+  0%. No nearby dock is both faster and surer (never 0% -> 0%), so the app moves them by itself to
+  Work Farther (100%, more walking): a rider on a bike can't tap the phone (user, 2026-12-05).
+chances:
+  3: {E1: 0, E2: 0, E3: 0}
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 200, end_dock: E1, sure_end_dock: null}
+  - walk_to_bike:
+  - ride:
+    expect:
+      offers: []
+      reasons: {contains: "Work Farther: 100%"}
+      warnings: []
+      reroutes: [E4]
+      arrived_at: E4

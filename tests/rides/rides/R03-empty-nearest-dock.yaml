@@ -1,0 +1,12 @@
+name: Empty nearest dock
+covers: [C2, C3, C5]
+story: >
+  The dock on home's corner has no bikes and the one next door has stopped renting.
+  The plan must start at the next dock that has a bike, with a backup.
+feed:
+  0: {S1: [0, 15], S2: {renting: false}}
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 200, start_dock: S3, start_backup: {contains: S}}
+  - walk_to_bike:
+    expect: {bike_at_pickup: true}

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -40,6 +41,44 @@ AUTOCOMPLETE_URL = "https://places.googleapis.com/v1/places:autocomplete"
 PHOTON_URL = "https://photon.komoot.io/api/"
 NYC_CENTER = (40.7484, -73.9857)
 STATE_ABBR = {"New York": "NY", "New Jersey": "NJ", "Connecticut": "CT"}
+
+# Google answers are kept and reused: walking and biking times don't change with traffic, and the same
+# dock pairs come up again and again (every plan, every mid-ride check). Points are rounded to 4 decimals
+# (about 10 m). Kept in memory, so a restart or redeploy starts empty.
+CACHE_TTL_S = 7 * 24 * 3600
+CACHE_MAX = 200_000
+_cache_lock = threading.Lock()
+_minutes_cache: dict[tuple, tuple[float, float]] = {}    # (mode, a, b) -> (saved at, minutes)
+_routes_cache: dict[tuple, tuple[float, list]] = {}      # (mode, a, b, alternatives, via) -> (saved at, routes)
+
+
+def _ck(p: Point | None):
+    return None if p is None else (round(p[0], 4), round(p[1], 4))
+
+
+def _cache_get(cache: dict, key):
+    with _cache_lock:
+        hit = cache.get(key)
+        if hit is None:
+            return None
+        if time.time() - hit[0] > CACHE_TTL_S:
+            del cache[key]
+            return None
+        return hit[1]
+
+
+def _cache_put(cache: dict, key, value) -> None:
+    with _cache_lock:
+        if len(cache) >= CACHE_MAX:              # drop the oldest tenth (dicts keep insertion order)
+            for k in list(cache)[: CACHE_MAX // 10]:
+                del cache[k]
+        cache[key] = (time.time(), value)
+
+
+def clear_cache() -> None:  # for tests
+    with _cache_lock:
+        _minutes_cache.clear()
+        _routes_cache.clear()
 
 
 def meters_between(a: Point, b: Point) -> float:
@@ -95,10 +134,24 @@ class GoogleRouter:
         result = self.fallback.minutes(origins, destinations, mode)
         if not origins or not destinations:
             return result
-        if not budget.spend("route_matrix", len(origins) * len(destinations)):
+        key = lambda i, j: (mode, _ck(origins[i]), _ck(destinations[j]))
+        missing = []
+        for i in range(len(origins)):
+            for j in range(len(destinations)):
+                hit = _cache_get(_minutes_cache, key(i, j))
+                if hit is None:
+                    missing.append((i, j))
+                else:
+                    result[i][j] = hit
+        if not missing:
+            return result
+        # Ask Google only for the rows and columns that still have a gap.
+        rows = sorted({i for i, _ in missing})
+        cols = sorted({j for _, j in missing})
+        if not budget.spend("route_matrix", len(rows) * len(cols)):
             return result                          # over today's Google budget: use estimates
         wp = lambda p: {"waypoint": {"location": {"latLng": {"latitude": p[0], "longitude": p[1]}}}}
-        body = {"origins": [wp(o) for o in origins], "destinations": [wp(d) for d in destinations],
+        body = {"origins": [wp(origins[i]) for i in rows], "destinations": [wp(destinations[j]) for j in cols],
                 "travelMode": mode}
         req = urllib.request.Request(
             ROUTES_URL, data=json.dumps(body).encode(), method="POST",
@@ -112,38 +165,86 @@ class GoogleRouter:
             return result
         for el in elements:
             if el.get("condition") == "ROUTE_EXISTS" and "duration" in el:
-                result[el.get("originIndex", 0)][el.get("destinationIndex", 0)] = \
-                    float(el["duration"].rstrip("s")) / 60
+                i, j = rows[el.get("originIndex", 0)], cols[el.get("destinationIndex", 0)]
+                result[i][j] = float(el["duration"].rstrip("s")) / 60
+                _cache_put(_minutes_cache, key(i, j), result[i][j])
         return result
 
     def leg(self, a: Point, b: Point, mode: str) -> dict:
         """Street-following line + turn-by-turn steps for one leg (straight line if Google fails)."""
+        routes = self._routes(a, b, mode)
+        return {k: routes[0][k] for k in ("path", "steps")} if routes else self.fallback.leg(a, b, mode)
+
+    def bike_routes(self, a: Point, b: Point, via: Point | None = None) -> list[dict] | None:
+        """Bike routes from a to b for route options (app/route_options.py): up to 3 alternatives, or
+        one route through `via`. Each is {path, steps, minutes}. None when over budget or Google fails."""
+        return self._routes(a, b, "BICYCLE", alternatives=via is None, via=via) or None
+
+    def _routes(self, a: Point, b: Point, mode: str, alternatives: bool = False,
+                via: Point | None = None) -> list[dict]:
+        """_compute, reusing a saved answer; [] when over budget or Google fails (neither is saved)."""
+        key = (mode, _ck(a), _ck(b), alternatives, _ck(via))
+        hit = _cache_get(_routes_cache, key)
+        if hit is not None:
+            return hit
         if not budget.spend("routes"):
-            return self.fallback.leg(a, b, mode)
+            return []
+        routes = self._compute(a, b, mode, alternatives=alternatives, via=via)
+        if routes:
+            _cache_put(_routes_cache, key, routes)
+        return routes
+
+    def _compute(self, a: Point, b: Point, mode: str, alternatives: bool = False,
+                 via: Point | None = None) -> list[dict]:
         ll = lambda p: {"location": {"latLng": {"latitude": p[0], "longitude": p[1]}}}
         body = {"origin": ll(a), "destination": ll(b), "travelMode": mode}
+        if alternatives:
+            body["computeAlternativeRoutes"] = True
+        if via is not None:
+            body["intermediates"] = [ll(via)]   # a stop-over; Google's pass-through "via" is drive-only
         req = urllib.request.Request(
             DIRECTIONS_URL, data=json.dumps(body).encode(), method="POST",
             headers={"Content-Type": "application/json", "X-Goog-Api-Key": self.api_key,
-                     "X-Goog-FieldMask": "routes.polyline.encodedPolyline,routes.legs.steps.distanceMeters,"
-                                         "routes.legs.steps.navigationInstruction"})
+                     "X-Goog-FieldMask": "routes.duration,routes.polyline.encodedPolyline,"
+                                         "routes.legs.steps.distanceMeters,routes.legs.steps.navigationInstruction"})
         try:
             with urllib.request.urlopen(req, timeout=10) as res:
                 routes = json.load(res).get("routes") or []
         except Exception as exc:
             log.warning("Google route failed, drawing a straight line: %s", exc)
-            return self.fallback.leg(a, b, mode)
-        if not routes:
-            return self.fallback.leg(a, b, mode)
-        steps = []
-        for leg in routes[0].get("legs", []):
-            for st in leg.get("steps", []):
-                nav = st.get("navigationInstruction") or {}
-                if nav.get("instructions"):
-                    steps.append({"text": nav["instructions"].split("\n")[0],
-                                  "maneuver": nav.get("maneuver", ""),
-                                  "meters": st.get("distanceMeters", 0)})
-        return {"path": decode_polyline(routes[0]["polyline"]["encodedPolyline"]), "steps": steps}
+            return []
+        out = []
+        for route in routes:
+            if "polyline" not in route:
+                continue
+            steps = []
+            for leg in route.get("legs", []):
+                for st in leg.get("steps", []):
+                    nav = st.get("navigationInstruction") or {}
+                    if nav.get("instructions"):
+                        text = nav["instructions"].split("\n")[0]
+                        steps.append({"text": bike_step_text(text) if mode == "BICYCLE" else text,
+                                      "maneuver": nav.get("maneuver", ""),
+                                      "meters": st.get("distanceMeters", 0)})
+            minutes = float(route["duration"].rstrip("s")) / 60 if route.get("duration") else None
+            out.append({"path": decode_polyline(route["polyline"]["encodedPolyline"]), "steps": steps,
+                        "minutes": minutes})
+        return out
+
+
+# Highways where bikes are banned. Google's bike directions sometimes name one ("Turn right onto FDR Dr")
+# when the rider is on the path or service road beside it; read literally, that alarms a cyclist.
+NO_BIKE_HIGHWAYS = ("FDR Dr", "Franklin D. Roosevelt Dr", "Harlem River Dr", "Henry Hudson Pkwy",
+                    "Brooklyn-Queens Expy", "Brooklyn Queens Expy", "Gowanus Expy", "Belt Pkwy",
+                    "Major Deegan Expy", "Cross Bronx Expy", "Bruckner Expy", "Long Island Expy",
+                    "Grand Central Pkwy", "Staten Island Expy", "Van Wyck Expy")
+_HIGHWAY_STEP = re.compile(r"\b(?:onto|on|along) (?:the )?(" + "|".join(re.escape(h) for h in NO_BIKE_HIGHWAYS)
+                           + r")(?![\w-])")
+
+
+def bike_step_text(text: str) -> str:
+    """A bike step that names a no-bike highway says the rider is beside it, not on it."""
+    return _HIGHWAY_STEP.sub(lambda m: f"to ride beside {m.group(1)} (not on the highway)", text, count=1)
 
 
 _nominatim_lock = threading.Lock()
@@ -168,8 +269,17 @@ def _geocode_nominatim(address: str) -> dict | None:
     if not results:
         return None
     top = results[0]
-    label = top.get("name") or top.get("display_name", address).split(",")[0]
-    return {"lat": float(top["lat"]), "lon": float(top["lon"]), "label": label}
+    return {"lat": float(top["lat"]), "lon": float(top["lon"]), "label": nominatim_label(top, address)}
+
+
+def nominatim_label(top: dict, address: str) -> str:
+    """A place's name, or "7 East 8th Street" for an address (not just the house number "7")."""
+    if top.get("name"):
+        return top["name"]
+    parts = [p.strip() for p in top.get("display_name", address).split(",")]
+    if len(parts) > 1 and parts[0].replace("-", "").isdigit():
+        return f"{parts[0]} {parts[1]}"
+    return parts[0]
 
 
 def geocode(address: str, api_key: str | None = None) -> dict | None:

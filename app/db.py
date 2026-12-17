@@ -16,3 +16,8 @@ def database_url() -> str:
 def fetch_all(sql: str, params: tuple | dict = ()) -> list[dict]:
     with psycopg.connect(database_url(), row_factory=dict_row) as conn:
         return conn.execute(sql, params).fetchall()
+
+
+def execute(sql: str, params: tuple | dict = ()) -> None:
+    with psycopg.connect(database_url()) as conn:
+        conn.execute(sql, params)

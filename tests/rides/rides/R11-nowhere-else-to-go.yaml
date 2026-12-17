@@ -1,0 +1,17 @@
+name: Nowhere else to go
+covers: [G8, K8]
+story: >
+  The rider is going to the edge of the map, where there's one dock. Every other dock in the city
+  has stopped taking bikes. When that one dock stops taking bikes too, there's nowhere else:
+  the app warns them and keeps them on it instead of crashing or sending them nowhere.
+feed:
+  0: {S1: {returning: false}, S2: {returning: false}, S3: {returning: false}, S4: {returning: false},
+      S5: {returning: false}, E1: {returning: false}, E2: {returning: false}, E3: {returning: false},
+      E4: {returning: false}}
+  3: {X1: {returning: false}}
+steps:
+  - plan: {from: work, to: edge}
+    expect: {status: 200, end_dock: X1, other_end_docks: []}
+  - walk_to_bike:
+  - ride:
+    expect: {reroutes: [], warnings: {contains: No other dock nearby}, arrived_at: X1, room_at_dropoff: false}

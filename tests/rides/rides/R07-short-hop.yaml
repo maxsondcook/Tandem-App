@@ -1,0 +1,10 @@
+name: Short hop, just walk
+covers: [C16, D6]
+story: >
+  Coffee is a one-minute walk from home. Biking can't beat that, so the plan suggests walking
+  and the walking route loads when the rider taps it.
+steps:
+  - plan: {from: home, to: coffee}
+    expect: {status: 200, just_walk: suggested}
+  - just_walk:
+    expect: {status: 200, legs: [WALK], minutes: {between: [0.1, 3]}}

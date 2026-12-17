@@ -1,0 +1,6 @@
+name: Start and destination are the same place
+covers: [A16]
+story: The rider asks for a trip from home to home. The app answers sensibly instead of crashing.
+steps:
+  - plan: {from: home, to: home}
+    expect: {status: 200, just_walk: suggested}

@@ -1,0 +1,12 @@
+name: Long-shot start dock
+covers: [C4, C13]
+story: >
+  Home Corner has one bike that will probably be gone (5%) by the time the rider walks up.
+  Home Next Door is a few steps farther and sure. The sure dock wins.
+feed:
+  0: {S1: [1, 14]}
+bike_chances:
+  0: {S1: 5}
+steps:
+  - plan: {from: home, to: work}
+    expect: {status: 200, start_dock: S2, start_at_risk: false}

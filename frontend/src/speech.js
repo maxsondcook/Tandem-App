@@ -17,3 +17,18 @@ export function applyTranscript(raw) {
 export function recognitionConstructor() {
   return window.SpeechRecognition || window.webkitSpeechRecognition || null;
 }
+
+/** Spoken directions. Empty text unlocks speech after a tap. No-op if the browser cannot speak. */
+export function speak(message) {
+  try {
+    const synth = window.speechSynthesis;
+    if (!synth || typeof window.SpeechSynthesisUtterance !== "function") return;
+    synth.cancel();
+    const utter = new window.SpeechSynthesisUtterance(message == null ? "" : String(message));
+    utter.lang = "en-US";
+    utter.rate = 1;
+    window.setTimeout(() => {
+      try { synth.speak(utter); } catch { /* unsupported */ }
+    }, 0);
+  } catch { /* unsupported */ }
+}

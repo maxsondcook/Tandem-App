@@ -2922,7 +2922,6 @@ export default function App() {
                 >
                   <Navigation2 size={18} aria-hidden="true" />
                   Start navigation
-                  <span className="tag">Simulated</span>
                 </button>
                 <label className="speed" hidden={walking}>
                   <span className="speed-word">Speed</span>

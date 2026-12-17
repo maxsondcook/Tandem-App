@@ -2,7 +2,7 @@
 
 A Python/Flask backend and a React page, deployed on Railway
 (https://tandem-app-production-ebe9063c.up.railway.app). The rider types where they are and where
-they're going; the app plans walk → bike → walk with live Citi Bike data and **model v5**:
+they're going; the app plans walk → bike → walk with live Citi Bike data and **model v6** (v5's method plus the 5 nearest docks and e-bikes):
 
 - the **% chance a bike is still at the pick-up dock** when they walk up, with a backup dock
 - the **% chance the drop-off dock has room** when they ride up, with the other nearby docks to pick from
@@ -16,8 +16,9 @@ The app holds only the fitted models. Fitting, evaluation and the weekly retrain
 ```
 app.py                  run locally with: python app.py
 app/main.py             Flask routes; serves frontend/dist in production
-app/model_v5.py         model v5: the trees + the % table, for docks and for bikes
-app/model_v5/           docks model files (trees.txt, tables.npz, meta.json, check.json), from tandem-model
+app/model_v5.py         the model code: the trees + the % table, for docks and for bikes (loads v6 by default)
+app/model_v6/           v6 docks model files (trees.txt, tables.npz, meta.json, check.json), from tandem-model;
+                        app/model_v6_bikes/ for bikes; app/model_v5*/ kept as the rollback (MODEL_VERSION=v5)
 app/model_v5_bikes/     bikes model files, same layout
 app/db.py               Postgres access (reads DATABASE_URL)
 app/live.py             live Citi Bike feed, polled in the background and kept in memory
@@ -63,7 +64,7 @@ How `app/live.py` keeps it current without using much memory or bandwidth:
 - **Overwrite, don't append.** Each new snapshot replaces the old one in a single swap, so memory stays
   flat (a few hundred KB) no matter how long the server runs, and readers never see half an update.
 - **A short rolling history:** one (open docks, bikes) reading per station per minute, for the last 20
-  minutes. That's what model v5 needs (its 5- and 15-minute trends). Older readings are dropped.
+  minutes. That's what the model needs (its 5- and 15-minute trends). Older readings are dropped.
 - **Failures keep the last good snapshot.** `/api/live` shows how old the data is and the last error.
 
 The live feed is not written to Postgres. The GitHub Actions collector already keeps the history.
@@ -78,7 +79,7 @@ The live feed is not written to Postgres. The GitHub Actions collector already k
    destination that accept returns (straight-line distance, free).
 2. Rate every pair with free straight-line times and keep the best 2 starts; get their walking and
    biking times from Google Routes (`computeRouteMatrix`), or estimates when no Google key is set.
-3. Model v5 gives each start dock's % chance of a bike **when the rider walks up** and each end dock's %
+3. The model (v6) gives each start dock's % chance of a bike **when the rider walks up** and each end dock's %
    chance of room **when they ride up** (trees + a table of the trees' real past errors).
 4. Each dock's expected time = time to it + (1 − its %) × the detour to the best backup dock.
    Pick the pair with the lowest expected start + end time. A pair can't start and end at the same dock.
@@ -184,7 +185,7 @@ cd frontend && npm install && npm run dev
 **Mac setup notes.**
 
 - Use **Python 3.12**, the same as `.python-version` and the Docker image. If `python3` on your Mac is a different version (for example Anaconda's 3.13), create the environment with that version instead: `conda create -y --prefix .venv python=3.12 pip`. The activate path is `.venv/bin/activate`, with a slash.
-- LightGBM, which runs model v5, needs the OpenMP library `libomp`, and pip doesn't install it. Without it, plans fail with `Library not loaded: @rpath/libomp.dylib`. Install it once:
+- LightGBM, which runs the model, needs the OpenMP library `libomp`, and pip doesn't install it. Without it, plans fail with `Library not loaded: @rpath/libomp.dylib`. Install it once:
   - conda env: `conda install -y -p .venv llvm-openmp`
   - venv: `brew install libomp`
 - `python3 -m app.main` runs in debug mode and restarts on every `.py` save. If a restart hits an import error (for example a new package isn't installed yet), the server stops and stays down, and the page says "Live Citi Bike data unavailable". Read the traceback in that terminal, install what's missing, and start it again. Don't rebuild `.venv` for that.

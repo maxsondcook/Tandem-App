@@ -818,15 +818,46 @@ const RIDE_KEY = "tandem.ride";
 const RIDE_MAX_AGE_MS = 3 * 60 * 60 * 1000;   // older than 3 hours: the ride is over, start fresh
 const SAVE_EVERY_MS = 2000;
 const START_CHECK_MS = 30000;   // pick-up dock re-check while walking (PRD says ~1 min; 30 s for fast sims)
-const SHARE_SIM_MS = 2000;       // Share my ETA: a simulated ride sends its position this often (it moves fast)
+// What a ride knows about the phone's position. The last fix from before Start is used straight away.
+const GPS_FIELDS = () => ({
+  gps: null, accuracy: 0, heading: null, lastFix: 0, fresh: false, gpsError: null,
+  lastOffRoute: -Infinity, refetching: false, reachedDock: null,
+});
+const AT_DOCK_M = 40;           // this close to a dock: show "Got a bike" / "End ride"
+const LEFT_DOCK_M = 120;        // walked/rode this far from a dock without tapping: assume they're through it
+const ARRIVED_M = 30;           // this close to the end of a leg with no dock (destination, own-bike parking): done
+const OFF_ROUTE_M = 60;         // a walking leg this far off the route: fetch a new one from here
+const REROUTE_EVERY_MS = 20000; // at most one off-route fetch per 20 s
+const GPS_STALE_MS = 20000;     // no fix for this long: say so in the banner
+
+// Where a GPS fix falls on a leg: `d` = metres along the path to the closest point, `off` = metres
+// from the path. Flat projection around the fix; fine at city scale.
+function snapToLeg(leg, pos) {
+  const { pts, cum } = leg;
+  if (pts.length < 2) return { d: 0, off: meters(pts[0], pos) };
+  const kx = 111320 * Math.cos(rad(pos[0]));
+  const ky = 110540;
+  const xy = (q) => [(q[1] - pos[1]) * kx, (q[0] - pos[0]) * ky];
+  let best = { d: 0, off: Infinity };
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, ay] = xy(pts[i - 1]);
+    const [bx, by] = xy(pts[i]);
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const f = len2 ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / len2)) : 0;
+    const off = Math.hypot(ax + dx * f, ay + dy * f);
+    if (off < best.off) best = { d: cum[i - 1] + f * (cum[i] - cum[i - 1]), off };
+  }
+  return best;
+}
 const SHARE_GPS_MS = 10000;      // ...and a real ride this often
 
-function saveRide(t, n, speed) {
+function saveRide(t, n) {
   try {
     localStorage.setItem(RIDE_KEY, JSON.stringify({
       v: 1,
       savedAt: Date.now(),
-      speed,
       trip: { base: t.base, plan: t.plan, end: t.end, destination: t.destination, fields: t.fields, ends: t.ends },
       nav: { legs: n.legs, i: n.i, d: n.d, origin: n.origin, reported: n.reported, answered: n.answered, version: n.version },
     }));
@@ -883,7 +914,6 @@ export default function App() {
   const [banner, setBanner] = useState(null);
   const [rerouteCard, setRerouteCard] = useState(null);   // a reroute the rider must not miss, until "Got it"
   const [log, setLog] = useState([]);
-  const [speed, setSpeed] = useState("30");
   const [link, setLink] = useState("#");
   const [audioOn, setAudioOn] = useState(loadAudio);
   const [lastLine, setLastLine] = useState("");
@@ -921,7 +951,6 @@ export default function App() {
   const placePicked = useRef(null);
   const trip = useRef(null);
   const nav = useRef(null);
-  const speedRef = useRef(speed);
   const mapEl = useRef(null);
   const navEl = useRef(null);
   const recRef = useRef(null);
@@ -934,15 +963,16 @@ export default function App() {
   const wakeRef = useRef(null);
   const wakeGen = useRef(0);
   const gpsRef = useRef(() => {});
+  const gpsErrorRef = useRef(() => {});
   const optionsRef = useRef(routeOptions);
   const modeRef = useRef(rideMode);
   const shareRef = useRef(sharing);
   const shareSent = useRef({ at: 0, route: "" });   // when a position last went out, and for which route
+  const lastFixAt = useRef(0);                      // when lastFix came in (performance.now())
   const lastFix = useRef(null);                     // the last GPS position on a real ride
   const leaveRef = useRef(leaveIn);
   audioRef.current = audioOn;
   shareRef.current = sharing;
-  speedRef.current = speed;
   optionsRef.current = routeOptions;
   modeRef.current = rideMode;
   leaveRef.current = leaveIn;
@@ -1157,7 +1187,7 @@ export default function App() {
   }, [plan]);
 
   useEffect(() => {
-    if (!audioOn || !plan || dockArrived) {
+    if (!plan || (!navigating && (!audioOn || dockArrived))) {
       releaseWakeLock();
       return undefined;
     }
@@ -1165,17 +1195,17 @@ export default function App() {
     return () => { releaseWakeLock(); };
     // The lock follows the route, not the identity of the helper functions.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [audioOn, plan, dockArrived]);
+  }, [audioOn, plan, dockArrived, navigating]);
 
   useEffect(() => {
-    if (!plan || navigating || !navigator.geolocation?.watchPosition) return undefined;
+    if (!plan || !navigator.geolocation?.watchPosition) return undefined;
     const watch = navigator.geolocation.watchPosition(
       (pos) => gpsRef.current(pos),
-      () => {},
+      (err) => gpsErrorRef.current(err),
       { enableHighAccuracy: true, maximumAge: 1000, timeout: 15000 },
     );
     return () => navigator.geolocation.clearWatch(watch);
-  }, [plan, navigating]);
+  }, [plan]);
 
   // A reload mid-ride: bring the trip back where it was (J3).
   useEffect(() => {
@@ -1183,7 +1213,6 @@ export default function App() {
     if (!saved) return;
     trip.current = { ...saved.trip, routes: {} };
     resumeRef.current = saved;
-    if (saved.speed) setSpeed(saved.speed);
     setOrigin(saved.trip.fields?.origin || saved.trip.base?.origin?.label || "");
     setDestination(saved.trip.fields?.destination || saved.trip.plan.destination?.label || "");
     setPlan(saved.trip.plan);
@@ -1302,7 +1331,7 @@ export default function App() {
   }
 
   function stopNav() {
-    if (shareRef.current) stopShare();   // a new plan, or the simulated ride stopped: the link would be wrong
+    if (shareRef.current) stopShare();   // a new plan, or the ride stopped: the link would be wrong
     if (nav.current) clearInterval(nav.current.timer);
     nav.current = null;
     clearRide();
@@ -1604,10 +1633,11 @@ export default function App() {
     clearInterval(nav.current.timer);
     nav.current.timer = null;
     clearRide();
-    moveTracker(leg.pts[leg.pts.length - 1], 0, true);
+    const at = nav.current.pos || leg.pts[leg.pts.length - 1];
+    moveTracker(at, 0, true);
     if (shareRef.current) {
       // The friend sees "Arrived" for a while; the link then ends on its own.
-      pushShare(leg.pts[leg.pts.length - 1], { seconds_left: 0, leg: nav.current.legs.length - 1, arrived: true, simulated: true }, 0);
+      pushShare(at, { seconds_left: 0, leg: nav.current.legs.length - 1, arrived: true }, 0);
       shareRef.current = null;
       setSharing(null);
       setShareMsg("You've arrived. Your link shows that for 30 minutes, then stops working.");
@@ -1674,7 +1704,7 @@ export default function App() {
       setDockArrived(false);
       say(routeRerouteLine(guideRef.current));
     }
-    saveRide(trip.current, n, speedRef.current);
+    saveRide(trip.current, n);
   }
 
   // At the pick-up dock the rider tapped "No bike": never use that dock again this ride, and plan again
@@ -1684,11 +1714,11 @@ export default function App() {
     const t = trip.current;
     if (!n || !t || n.busy) return;
     const dock = t.plan.start_dock;
-    checkIn(dockAnswer(t, "pick", "no", true));
+    checkIn(dockAnswer(t, "pick", "no", false));
     if (!n.reported.includes(dock.station_id)) n.reported.push(dock.station_id);
     n.busy = true;
     setNearDock(null);
-    saveRide(t, n, speedRef.current);
+    saveRide(t, n);
     try {
       const r = await post("/api/reroute-start", {
         route_options: optionsRef.current,
@@ -1741,7 +1771,7 @@ export default function App() {
     setPlan(p);
     redrawNav();
     setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, p.start_dock, "walking"));
-    saveRide(trip.current, n, speedRef.current);
+    saveRide(trip.current, n);
   }
 
   // While walking to the pick-up dock: every 30 s, keep it or switch (same rule as the drop-off check;
@@ -1775,23 +1805,63 @@ export default function App() {
   function dockFull() {
     const n = nav.current;
     if (!n || n.busy) return;
-    checkIn(dockAnswer(trip.current, "drop", "no", true));
+    checkIn(dockAnswer(trip.current, "drop", "no", false));
     const id = trip.current.end.station_id;
     if (!n.reported.includes(id)) n.reported.push(id);
     n.dockFull = true;
     setNearDock(null);
-    saveRide(trip.current, n, speedRef.current);
+    saveRide(trip.current, n);
   }
 
   // "Got a bike" / "End ride": the rider is through this dock; the next leg starts.
   function dockDone() {
     const n = nav.current;
     if (!n) return;
-    checkIn(dockAnswer(trip.current, n.i === 0 ? "pick" : "drop", "yes", true));
+    checkIn(dockAnswer(trip.current, n.i === 0 ? "pick" : "drop", "yes", false));
     n.answered = n.i === 0 ? trip.current.plan.start_dock.station_id : trip.current.end.station_id;
     n.atDock = false;
-    n.d = n.legs[n.i].total;
     setNearDock(null);
+    nextLeg(n);
+  }
+
+  // The rider is through the current leg (tapped a dock button, walked/rode on past the dock, or reached
+  // the end of a leg with no dock).
+  function nextLeg(n) {
+    logLine(`${n.legs[n.i].endLabel}.`);
+    if (n.i === n.legs.length - 1) {
+      finishNav(n.legs[n.i]);
+      return;
+    }
+    n.i += 1;
+    n.d = 0;
+    n.lastOffRoute = -Infinity;
+    redrawNav();
+    saveRide(trip.current, n);
+  }
+
+  // A walking leg (to the pick-up dock, or from the drop-off) more than OFF_ROUTE_M off: new directions
+  // from here. The bike leg is handled by the spoken guide (applyGuide), as before.
+  async function refetchWalk() {
+    const n = nav.current;
+    const t = trip.current;
+    if (!n?.pos || n.refetching || n.own) return;
+    n.refetching = true;
+    n.lastOffRoute = performance.now();
+    const i = n.i;
+    const to = i === 0 ? { lat: t.plan.start_dock.lat, lon: t.plan.start_dock.lon } : t.destination;
+    try {
+      const r = await post("/api/walk-route", { origin: { lat: n.pos[0], lon: n.pos[1] }, destination: to });
+      if (nav.current !== n || n.i !== i || !r.route?.[0]) return;
+      n.legs = n.legs.map((l, k) => (k === i ? prepLeg(r.route[0], l.endLabel) : l));
+      n.d = 0;
+      logLine("You left the route: new directions from here.", "reroute");
+      redrawNav();
+      saveRide(t, n);
+    } catch (err) {
+      if (nav.current === n) logLine(`Couldn't get new directions: ${err.message}`, "reroute");
+    } finally {
+      n.refetching = false;
+    }
   }
 
   async function checkDock() {
@@ -1799,9 +1869,7 @@ export default function App() {
     if (!n?.pos) return;
     n.checking = true;
     n.lastCheck = performance.now();
-    const pretend = n.pretendFull;
     const full = n.dockFull;
-    n.pretendFull = false;
     n.dockFull = false;
     if (full) n.busy = true;
     try {
@@ -1810,7 +1878,6 @@ export default function App() {
         position: { lat: n.pos[0], lon: n.pos[1] },
         station_id: trip.current.end.station_id,
         destination: trip.current.destination,
-        pretend_full: pretend,
         dock_full: full,
         exclude: n.reported,
       });
@@ -1840,51 +1907,69 @@ export default function App() {
     }
   }
 
+  // Runs every second and on every GPS fix. The rider's position is the phone's (n.gps).
   function navTick() {
     const n = nav.current;
     if (!n || !n.timer) return;
     const now = performance.now();
-    const dt = (now - n.last) / 1000;
-    n.last = now;
-    const spd = Number(speedRef.current);
+    const t = trip.current;
     let leg = n.legs[n.i];
-    if (!n.atDock) n.d += (leg.total / leg.seconds) * dt * spd;
 
-    if (n.d >= leg.total) {
-      if (leg.mode === "BICYCLE") {
-        const endPos = pointAt(leg, leg.total).pos;
-        applyGuide(notePosition(guideRef.current, endPos[0], endPos[1], { trusted: true }), endPos);
+    if (!n.gps) {
+      setBanner({
+        reroute: !!n.gpsError,
+        arrow: n.gpsError ? "warn" : "dock",
+        dist: n.gpsError ? "No location" : "Finding you…",
+        text: n.gpsError || "Waiting for your phone's GPS.",
+        then: "",
+        eta: "",
+        left: "",
+        leg: leg.mode,
+      });
+      return;
+    }
+    n.pos = n.gps;
+
+    // Citi Bike: near the pick-up or drop-off dock, show "Got a bike" / "No bike" or "End ride" /
+    // "Dock is full". Walked or rode well past it without tapping: take it that they're through it.
+    if (!n.own && n.i < 2) {
+      const dock = n.i === 0 ? t.plan.start_dock : t.end;
+      const away = meters(n.pos, [dock.lat, dock.lon]);
+      const near = Math.max(AT_DOCK_M, Math.min(n.accuracy, 60));
+      if (!n.atDock && n.answered !== dock.station_id && !n.busy && !n.dockFull && away < near) {
+        n.atDock = true;
+        n.reachedDock = dock.station_id;
+        setNearDock(n.i === 0 ? "pick" : "drop");
+      } else if (n.reachedDock === dock.station_id && !n.busy && !n.dockFull && away > LEFT_DOCK_M) {
+        n.atDock = false;
+        n.reachedDock = null;
+        n.answered = dock.station_id;
+        setNearDock(null);
+        nextLeg(n);
+        if (!nav.current?.timer) return;
+        leg = n.legs[n.i];
       }
-      logLine(`${leg.endLabel}.`);
-      if (n.i === n.legs.length - 1) {
-        finishNav(leg);
-        return;
-      }
-      n.i += 1;
-      n.d = 0;
+    } else if (meters(n.pos, leg.pts[leg.pts.length - 1]) < Math.max(ARRIVED_M, Math.min(n.accuracy, 50))) {
+      nextLeg(n);   // the destination (or, on My bike, the parking spot)
+      if (!nav.current?.timer) return;
       leg = n.legs[n.i];
-      redrawNav();
     }
 
-    // Within ~40 m of the pick-up or drop-off dock: wait there for "Got a bike" / "No bike" or
-    // "End ride" / "Dock is full" (the simulation stands still until the rider taps one).
-    const dockId = n.own ? null : n.i === 0 ? trip.current.plan.start_dock.station_id : trip.current.end.station_id;
-    if (!n.own && n.i < 2 && !n.atDock && n.answered !== dockId && !n.busy && !n.dockFull && leg.total - n.d < 40) {
-      n.d = Math.max(0, leg.total - 40);
-      n.atDock = true;
-      setNearDock(n.i === 0 ? "pick" : "drop");
-    }
-    const { pos, heading } = pointAt(leg, n.d);
-    moveTracker(pos, heading, true);
-    n.pos = pos;
+    const snap = snapToLeg(leg, n.pos);
+    n.d = snap.d;
+    const heading = n.heading ?? bearing(leg.pts[0], leg.pts[leg.pts.length - 1]);
+    moveTracker(n.pos, heading, true);
+    const offRoute = snap.off > Math.max(OFF_ROUTE_M, n.accuracy) && !n.atDock;
+    if (offRoute && leg.mode !== "BICYCLE" && !n.busy && now - n.lastOffRoute > REROUTE_EVERY_MS) refetchWalk();
 
-    const next = leg.turns.find((t) => t.at > n.d + 3 && t.maneuver !== "DEPART");
+    const next = leg.turns.find((x) => x.at > n.d + 3 && x.maneuver !== "DEPART");
     const ahead = next ? next.at - n.d : leg.total - n.d;
     const after = next ? leg.turns[leg.turns.indexOf(next) + 1] : null;
     let secondsLeft = (1 - n.d / leg.total) * leg.seconds;
     for (let k = n.i + 1; k < n.legs.length; k++) secondsLeft += n.legs[k].seconds;
     const secondsAll = n.legs.reduce((sum, l) => sum + l.seconds, 0) || 1;
-    pushShare(pos, { heading, seconds_left: Math.round(secondsLeft), leg: n.i, simulated: true }, SHARE_SIM_MS);
+    pushShare(n.pos, { heading, seconds_left: Math.round(secondsLeft), leg: n.i }, SHARE_GPS_MS);
+    const stale = now - n.lastFix > GPS_STALE_MS;
 
     setBanner((b) => {
       const base = {
@@ -1892,7 +1977,8 @@ export default function App() {
         arrow: bannerIcon(next, n.i === n.legs.length - 1),
         dist: ahead < 15 ? "Now" : `In ${distance(ahead)}`,
         text: next ? next.text : leg.endLabel,
-        then: next && ahead < 250 ? (after ? `Then: ${after.text}` : `Then: ${leg.endLabel}`) : "",
+        then: stale ? "GPS signal lost. Keep the screen on."
+          : next && ahead < 250 ? (after ? `Then: ${after.text}` : `Then: ${leg.endLabel}`) : "",
         eta: `Arrive ${clock(secondsLeft / 60)}`,
         left: `· ${mins(secondsLeft / 60)} left`,
         leg: leg.mode,
@@ -1907,16 +1993,17 @@ export default function App() {
     if (!n.own && n.i === 0 && !n.atDock && !n.busy && !n.checkingStart && now - n.lastStartCheck > START_CHECK_MS) {
       checkStart();
     }
-    if (!n.own && leg.mode === "BICYCLE" && !n.checking && (now - n.lastCheck > 15000 || n.pretendFull || n.dockFull)) {
+    if (!n.own && leg.mode === "BICYCLE" && !n.checking && (now - n.lastCheck > 15000 || n.dockFull)) {
       checkDock();
     }
-    if (leg.mode === "BICYCLE") {
-      const ev = notePosition(guideRef.current, pos[0], pos[1], { trusted: true });
-      applyGuide(ev, pos);
+    if (leg.mode === "BICYCLE" && n.fresh) {
+      n.fresh = false;
+      const ev = notePosition(guideRef.current, n.pos[0], n.pos[1], { accuracy: n.accuracy, trusted: false });
+      applyGuide(ev, n.pos);
     }
     if (now - n.lastSave > SAVE_EVERY_MS) {
       n.lastSave = now;
-      saveRide(trip.current, n, speedRef.current);
+      saveRide(t, n);
     }
   }
 
@@ -1933,6 +2020,7 @@ export default function App() {
         i: 0,
         d: saved ? saved.nav.d : 0,
         last: performance.now(),
+        ...GPS_FIELDS(),
         lastSave: 0,
         checking: false,
         atDock: false,
@@ -1954,12 +2042,12 @@ export default function App() {
       i: saved ? saved.nav.i : 0,
       d: saved ? saved.nav.d : 0,
       last: performance.now(),
+      ...GPS_FIELDS(),
       lastCheck: -Infinity,         // a resumed ride checks its drop-off dock straight away
       lastStartCheck: saved ? -Infinity : performance.now(),   // ...and its pick-up dock; a new plan is fresh
       checkingStart: false,
       lastSave: 0,
       checking: false,
-      pretendFull: false,
       dockFull: false,
       atDock: false,
       busy: false,
@@ -2020,7 +2108,7 @@ export default function App() {
       say(routeRerouteLine(guideRef.current));
       redrawNav();
       setLink(gmapsHref({ lat: n.pos[0], lon: n.pos[1] }, t.plan.destination));
-      saveRide(t, n, speedRef.current);
+      saveRide(t, n);
     } catch (err) {
       if (nav.current === n) logLine(`Couldn't find a new route: ${err.message}`);
     } finally {
@@ -2055,7 +2143,14 @@ export default function App() {
     } else {
       say(routeStartLine(guideRef.current));
     }
-    nav.current.timer = setInterval(navTick, 100);
+    if (lastFix.current && !nav.current.gps && performance.now() - lastFixAt.current < 15000) {
+      nav.current.gps = lastFix.current;
+      nav.current.lastFix = performance.now();
+    }
+    if (!navigator.geolocation?.watchPosition) {
+      nav.current.gpsError = "This browser can't share your location, so navigation can't follow you.";
+    }
+    nav.current.timer = setInterval(navTick, 1000);
     navTick();
     navEl.current?.scrollIntoView({ behavior: "smooth" });
   }
@@ -2077,10 +2172,6 @@ export default function App() {
   function repeatLast() {
     armSpeech();
     if (lastLine) speak(lastLine);
-  }
-
-  function simulateRide() {
-    startNav();
   }
 
   // ---- Share my ETA (share.js; the friend's page is ShareView.jsx) ----
@@ -2109,7 +2200,7 @@ export default function App() {
   }
 
   // Send where the rider is, at most every `everyMs` (at once after a reroute or on arrival).
-  // Called from the simulation's timer and the GPS watch, so it reads refs only.
+  // Called from navTick and the GPS watch, so it reads refs only.
   function pushShare(pos, extra, everyMs) {
     const s = shareRef.current;
     if (!s || !pos) return;
@@ -2154,8 +2245,7 @@ export default function App() {
         startDock: t.plan.start_dock,
         endDock: shareEnd(t),
         arriveAt: Date.now() / 1000 + secondsLeftNow(),
-        simulated: !!n?.timer,
-        position: n?.timer ? n.pos : lastFix.current,
+        position: n?.pos || lastFix.current,
       });
       shareSent.current = { at: Date.now(), route: routeKey() };
       shareRef.current = s;
@@ -2177,8 +2267,24 @@ export default function App() {
   }
 
   gpsRef.current = (pos) => {
-    if (nav.current?.timer) return;
+    const n = nav.current;
+    if (n?.timer) {
+      const at = [pos.coords.latitude, pos.coords.longitude];
+      const h = pos.coords.heading;
+      if (Number.isFinite(h) && (pos.coords.speed ?? 0) > 0.5) n.heading = h;
+      else if (n.gps && meters(n.gps, at) > 5) n.heading = bearing(n.gps, at);
+      n.gps = at;
+      n.accuracy = pos.coords.accuracy || 0;
+      n.lastFix = performance.now();
+      n.fresh = true;
+      n.gpsError = null;
+      lastFix.current = at;
+      lastFixAt.current = performance.now();
+      navTick();
+      return;
+    }
     lastFix.current = [pos.coords.latitude, pos.coords.longitude];
+    lastFixAt.current = performance.now();
     const heading = Number.isFinite(pos.coords.heading) ? pos.coords.heading : undefined;
     pushShare(lastFix.current, { heading }, SHARE_GPS_MS);
     const ev = notePosition(guideRef.current, pos.coords.latitude, pos.coords.longitude, {
@@ -2186,6 +2292,21 @@ export default function App() {
       trusted: false,
     });
     applyGuide(ev, [pos.coords.latitude, pos.coords.longitude]);
+  };
+
+  // Read-only view of the ride for the screen tests' fake GPS rider (tests/e2e/specs/helpers.js).
+  window.__tandemRide = () => {
+    const n = nav.current;
+    return n?.timer ? { legs: n.legs, i: n.i, own: !!n.own } : null;
+  };
+
+  gpsErrorRef.current = (err) => {
+    const n = nav.current;
+    if (!n?.timer) return;
+    n.gpsError = err.code === 1
+      ? "Location is off for this site. Turn it on in your browser settings to navigate."
+      : "Can't get your location right now. Keep the screen on and go outside if you can.";
+    if (!n.gps) navTick();
   };
 
   const end = trip.current?.end || plan?.end_dock;
@@ -2901,20 +3022,7 @@ export default function App() {
               </section>
               )}
 
-              {import.meta.env.DEV ? (
-                <button
-                  type="button"
-                  id="simulate-ride"
-                  className="btn btn-ghost btn-sm"
-                  hidden={navigating || walking}
-                  onClick={simulateRide}
-                >
-                  Simulate ride (dev)
-                </button>
-              ) : null}
-
-              <div id="nav-controls" className={navigating ? "sim" : "ride-bar"} hidden={walking && !navigating}>
-                {navigating ? <span className="sim-label">Simulation</span> : null}
+              <div id="nav-controls" className="ride-bar" hidden={walking || navigating}>
                 <button
                   type="button"
                   id="start-nav"
@@ -2924,31 +3032,6 @@ export default function App() {
                 >
                   <Navigation2 size={18} aria-hidden="true" />
                   Start navigation
-                </button>
-                <label className="speed" hidden={walking}>
-                  <span className="speed-word">Speed</span>
-                  <select id="speed" value={speed} onChange={(e) => setSpeed(e.target.value)}>
-                    <option value="10">10×</option>
-                    <option value="30">30×</option>
-                    <option value="60">60×</option>
-                  </select>
-                </label>
-                <button
-                  type="button"
-                  id="fill-dock"
-                  className="btn btn-secondary btn-sm"
-                  hidden={!navigating || arrived || own}
-                  onClick={() => {
-                    const n = nav.current;
-                    if (!n) return;
-                    if (n.legs[n.i].mode !== "BICYCLE") {
-                      logLine("You can test a full dock once you're on the bike.");
-                      return;
-                    }
-                    n.pretendFull = true;
-                  }}
-                >
-                  Pretend my dock filled up
                 </button>
               </div>
 

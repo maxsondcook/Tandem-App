@@ -127,9 +127,9 @@ change (section K).
 | ID | What happens | Status |
 |---|---|---|
 | E1 | Start navigation: turn-by-turn, distance to next turn, arrival time | now |
-| E2 | Simulation speed changed mid-walk | now |
+| E2 | GPS slow to come at the start of a ride | now |
 | E3 | Pick-up dock empties while walking | now (re-checked every 30 s on the walk; "No bike" at the dock) |
-| E4 | Rider leaves the route / GPS jumps | gap (navigation is simulated today) |
+| E4 | Rider leaves the route / GPS jumps | gap |
 | E5 | Spoken directions, screen off | PRD (hands-free) |
 
 ### F. At the pick-up dock

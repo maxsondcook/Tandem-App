@@ -205,7 +205,7 @@ async function catchCheckins(page) {
   return sent;
 }
 
-test("simulated ride: the dock taps are saved as check-ins, marked simulated [F5 H4]", async ({ page }) => {
+test("a ride: the dock taps are saved as check-ins, not marked simulated [F5 H4]", async ({ page }) => {
   const sent = await catchCheckins(page);
   await page.goto("/");
   await planTrip(page);
@@ -215,8 +215,8 @@ test("simulated ride: the dock taps are saved as check-ins, marked simulated [F5
   await runUntil(page, atDock(page, "Dock is full"));
   await atDock(page, "Dock is full").click();
   await expect.poll(() => sent.length).toBe(2);
-  expect(sent[0]).toMatchObject({ kind: "pick", outcome: "yes", station_id: "S1", shown_pct: 100, simulated: true });
-  expect(sent[1]).toMatchObject({ kind: "drop", outcome: "no", station_id: "E1", shown_pct: 100, simulated: true });
+  expect(sent[0]).toMatchObject({ kind: "pick", outcome: "yes", station_id: "S1", shown_pct: 100, simulated: false });
+  expect(sent[1]).toMatchObject({ kind: "drop", outcome: "no", station_id: "E1", shown_pct: 100, simulated: false });
   expect(sent[0]).not.toHaveProperty("lat");                       // nothing about where the rider is
 });
 

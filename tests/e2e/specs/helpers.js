@@ -4,12 +4,58 @@ import { test as base, expect } from "@playwright/test";
 
 export { expect };
 
+// Navigation follows the phone's GPS. In the tests a fake rider moves a fake GPS position along the
+// ride's current leg (read from window.__tandemRide), `speed` times faster than the leg's time, and
+// waits within 30 m of a dock until the test taps a dock button. It starts only when startNav turns it
+// on (sessionStorage, so it carries on after a reload); tests that set the browser's location with
+// context.setGeolocation are left alone until then.
+function fakeRider() {
+  const callbacks = [];
+  const geo = navigator.geolocation;
+  if (geo) {
+    const realWatch = geo.watchPosition.bind(geo);
+    geo.watchPosition = (ok, bad, opts) => {
+      callbacks.push(ok);
+      return realWatch(ok, () => {}, opts);
+    };
+  }
+  let key = null;
+  let d = 0;
+  setInterval(() => {
+    const speed = Number(sessionStorage.getItem("fake-rider") || 0);
+    const ride = window.__tandemRide?.();
+    if (!speed || !ride) return;
+    const leg = ride.legs[ride.i];
+    const k = `${ride.i}:${JSON.stringify(leg.pts[0])}:${JSON.stringify(leg.pts[leg.pts.length - 1])}`;
+    if (k !== key) {
+      key = k;
+      d = 0;
+    }
+    d += (leg.total / leg.seconds) * 0.25 * speed;
+    if (!ride.own && ride.i < 2) d = Math.min(d, Math.max(0, leg.total - 30));
+    d = Math.min(d, leg.total);
+    let pos = leg.pts[leg.pts.length - 1];
+    for (let i = 1; i < leg.pts.length; i++) {
+      if (leg.cum[i] >= d) {
+        const f = (d - leg.cum[i - 1]) / Math.max(leg.cum[i] - leg.cum[i - 1], 1e-9);
+        const a = leg.pts[i - 1];
+        const b = leg.pts[i];
+        pos = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+        break;
+      }
+    }
+    const fix = { coords: { latitude: pos[0], longitude: pos[1], accuracy: 5, heading: null, speed: null }, timestamp: Date.now() };
+    callbacks.forEach((cb) => cb(fix));
+  }, 250);
+}
+
 // Every test: no internet (the map and Google are blocked, so the page shows no map tiles), and the
 // page's clock is ours, so a 15-second dock check takes a few milliseconds.
 export const test = base.extend({
   page: async ({ page }, use) => {
     await page.route((url) => url.hostname !== "127.0.0.1", (route) => route.abort());
     await page.clock.install();
+    await page.addInitScript(fakeRider);
     await use(page);
   },
 });
@@ -60,10 +106,15 @@ export async function planTrip(page, from = "10 Home", to = "99 Work") {
   await expect(page.locator("#eta")).toBeVisible();
 }
 
+// Start navigation with the fake rider moving `speed` times faster than real time ("0": no GPS yet).
 export async function startNav(page, speed = "60") {
-  await page.selectOption("#speed", speed);
+  await riderSpeed(page, speed);
   await page.click("#start-nav");
   await expect(page.locator("#nav")).toBeVisible();
+}
+
+export async function riderSpeed(page, speed) {
+  await page.evaluate((s) => sessionStorage.setItem("fake-rider", s), String(speed));
 }
 
 export const atDock = (page, label) => page.locator("#at-dock button", { hasText: label });

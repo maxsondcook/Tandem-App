@@ -1,5 +1,5 @@
 // The small things riders do that break pages: double taps, slow networks, odd input.
-import { expect, planTrip, run, runUntil, scenario, startNav, test } from "./helpers.js";
+import { expect, planTrip, riderSpeed, run, runUntil, scenario, startNav, test } from "./helpers.js";
 
 test.beforeEach(async ({ request }) => scenario(request));
 
@@ -57,11 +57,12 @@ test("Go pressed twice fast: one plan, no error [D10]", async ({ page }) => {
   expect(plans).toBeLessThanOrEqual(2);
 });
 
-test("speed changed mid-walk: the ride carries on [E2]", async ({ page }) => {
+test("GPS slow to come: 'Finding you…', then the ride carries on [E2]", async ({ page }) => {
   await page.goto("/");
   await planTrip(page);
-  await startNav(page, "10");
+  await startNav(page, "0");
   await run(page, 2000);
-  await page.selectOption("#speed", "60");
+  await expect(page.locator("#nav-dist")).toHaveText("Finding you…");
+  await riderSpeed(page, "60");
   await runUntil(page, page.locator("#at-dock button", { hasText: "Got a bike" }));
 });
